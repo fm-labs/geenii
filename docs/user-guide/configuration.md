@@ -116,6 +116,7 @@ definition file; the CLI can override it per-run with `--model`.
   "environment": {},
   "skill_dirs": [],
   "projects": {},
+  "allowed_project_roots": [],
   "cors": {
     "allow_origins": [
       "http://localhost:33311",
@@ -146,6 +147,12 @@ definition file; the CLI can override it per-run with `--model`.
   whether a path is in such a project.
   `config.get_project_dir(path)` returns the project directory containing `path`
   (the innermost one for nested projects), or `None`.
+- **`allowed_project_roots`** — directories in which projects can be added
+  over the HTTP API (the web interface), e.g. `["~/workspaces"]`: the roots
+  themselves and everything below them. Absolute paths or `~`; symlinks are
+  resolved, and relative paths are ignored with a warning. Empty or missing:
+  no projects can be added that way. Doesn't affect projects that are already
+  in `projects`, or added there by hand.
 - **`apps`** — per-app settings written by the geenii daemon
   (`geenii apps enable|disable|autostart`, the UI console), keyed by app
   directory: `{"/path/to/app": {"enabled": true, "autostart": true}}`. Apps

@@ -148,6 +148,7 @@ def read_user_settings() -> dict:
         "environment": {},
         "skill_dirs": [],
         "projects": {},  # "/path/to/project/dir": {"trusted": true}
+        "allowed_project_roots": [],  # ["/path/to/projects",]
         "plugin_dirs": [],  # ["/path/to/plugin/module/",]
         "cors": dict(DEFAULT_CORS_SETTINGS),
     }
@@ -265,11 +266,40 @@ def _project_keys(projects: dict, path: str) -> list[str]:
     return [d for d in projects if os.path.isabs(d) and realpath(d) == path]
 
 
+class ProjectRootError(Exception):
+    """The directory is not within the allowed project roots."""
+
+
+def _allowed_project_roots(settings: dict) -> list[str]:
+    """The `allowed_project_roots` of the user settings, resolved. Entries that aren't absolute are skipped.
+    Raises ValueError if it isn't a list of strings."""
+    roots = settings.get("allowed_project_roots")
+    if roots is None:
+        return []
+    if not isinstance(roots, list) or not all(isinstance(d, str) for d in roots):
+        raise ValueError("'allowed_project_roots' is not a list of strings")
+    result = []
+    for d in roots:
+        if not os.path.isabs(os.path.expanduser(d)):
+            print(f"Warning: Allowed project root '{d}' is not an absolute path, ignoring it.")
+            continue
+        result.append(_normalize_dir(d))
+    return result
+
+
 def add_project(path: str, values: dict) -> None:
     """Register a directory (resolved) as a project in the user settings, with VALUES as its settings.
-    Raises ProjectExistsError if it already is one, and the errors of update_user_settings()."""
+
+    Raises ProjectRootError if it isn't within (or one of) the `allowed_project_roots` of the user settings,
+    NotADirectoryError if it isn't an existing directory, ProjectExistsError if it already is a project, and
+    the errors of update_user_settings()."""
 
     def update(settings: dict) -> None:
+        # First, so that nothing is revealed about other directories
+        if not any(Path(path).is_relative_to(d) for d in _allowed_project_roots(settings)):
+            raise ProjectRootError(path)
+        if not os.path.isdir(path):
+            raise NotADirectoryError(path)
         projects = settings.get("projects") or {}
         if not isinstance(projects, dict):
             raise ValueError("'projects' is not an object")  # noqa: TRY004 - invalid file content

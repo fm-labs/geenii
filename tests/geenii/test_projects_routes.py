@@ -526,6 +526,7 @@ def settings_api(tmp_path, monkeypatch):
         json.dumps(
             {
                 "theme": "dark",
+                "allowed_project_roots": [str(tmp_path)],
                 "projects": {
                     str(tmp_path / "link"): {"custom": 1},  # symlinks are resolved
                     str(tmp_path / "other"): {"trusted": True},
@@ -631,6 +632,11 @@ def _add(path, **body):
     return TestClient(app).post("/api/v1/projects/", json={"path": str(path), **body})
 
 
+def _set_roots(settings_api, roots, keep=True):
+    settings = settings_api.read() if keep else {}
+    settings_api.path.write_text(json.dumps({**settings, "allowed_project_roots": roots}))
+
+
 def _remove(project_id):
     return TestClient(app).delete(f"/api/v1/projects/{project_id}")
 
@@ -660,9 +666,49 @@ def test_add_project_with_settings_by_symlink(settings_api):
 
 
 def test_add_first_project(settings_api):
-    settings_api.path.unlink()
+    _set_roots(settings_api, [str(settings_api.tmp_path)], keep=False)
     assert _add(settings_api.tmp_path / "project").status_code == 201
-    assert list(settings_api.read()) == ["projects"]  # no defaults written
+    assert list(settings_api.read()) == ["allowed_project_roots", "projects"]  # no defaults written
+
+
+@pytest.mark.parametrize("roots", [[], None, ["relative", "."], ["{tmp}/roo"], ["{tmp}/root/sub"], ["{tmp}/nope"]])
+def test_add_outside_of_allowed_roots_is_403(settings_api, roots):
+    root = settings_api.tmp_path / "root"
+    (root / "sub").mkdir(parents=True)
+    (root / "project").mkdir()
+    os.symlink(root / "project", root / "sub" / "link")
+    _set_roots(settings_api, roots and [r.format(tmp=settings_api.tmp_path) for r in roots])
+    before = settings_api.path.read_text()
+    for path in (root, root / "project", root / "sub" / "link", root / "sub" / ".." / "project", root / "missing"):
+        response = _add(path)
+        assert response.status_code == 403
+        assert "allowed_project_roots" in response.text
+    assert settings_api.path.read_text() == before
+
+
+def test_add_without_settings_file_is_403(settings_api):
+    settings_api.path.unlink()
+    assert _add(settings_api.tmp_path / "project").status_code == 403
+    assert not settings_api.path.exists()
+
+
+@pytest.mark.parametrize("root", ["{tmp}/new", "{tmp}/new/", "{tmp}/new-link", "~/new", "/"])
+def test_add_within_allowed_roots(settings_api, monkeypatch, root):
+    tmp = settings_api.tmp_path
+    monkeypatch.setenv("HOME", str(tmp))
+    (tmp / "new" / "a" / "b").mkdir(parents=True)
+    os.symlink(tmp / "new", tmp / "new-link")
+    _set_roots(settings_api, [str(tmp / "nope"), root.format(tmp=tmp)])
+    for path in ("new", "new/a/b", "new-link/a"):
+        assert _add(tmp / path).status_code == 201
+
+
+@pytest.mark.parametrize("roots", ["/", {"/": True}, ["/", 1]])
+def test_add_with_invalid_allowed_roots_is_500(settings_api, roots):
+    _set_roots(settings_api, roots)
+    before = settings_api.path.read_text()
+    assert _add(settings_api.tmp_path).status_code == 500
+    assert settings_api.path.read_text() == before
 
 
 @pytest.mark.parametrize("path", ["relative", "~", "a\0b", "/a\0b"])

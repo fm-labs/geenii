@@ -204,22 +204,30 @@ def list_projects() -> list[ProjectInfo]:
     status_code=201,
     responses={
         400: {"model": Problem, "description": "Not an absolute path of an existing directory"},
+        403: {"model": Problem, "description": "Not within the allowed project roots"},
         409: {"model": Problem, "description": "Already a project"},
     },
 )
 def add_project(body: AddProjectInput, request: Request) -> ProjectInfo:
     """
     Register an existing directory as a project in the user settings. Its path is saved resolved (symlinks).
+    It must be within the `allowed_project_roots` of the user settings.
     """
     if not os.path.isabs(body.path) or "\0" in body.path:
         raise HTTPException(status_code=400, detail="The path must be an absolute path.")
     path = os.path.realpath(body.path)
-    if not os.path.isdir(path):
-        raise HTTPException(status_code=400, detail=f"'{body.path}' is not a directory.")
     project = Project(path=path, trusted=body.trusted, readonly=body.readonly)
     with _settings_errors(project.id):
         try:
             config.add_project(path, {"trusted": body.trusted, "readonly": body.readonly})
+        except config.ProjectRootError:
+            logger.warning(f"Rejected project outside of the allowed project roots: '{path}'")
+            raise HTTPException(
+                status_code=403,
+                detail=f"'{body.path}' is not within the allowed project roots ('allowed_project_roots' setting).",
+            )
+        except NotADirectoryError:
+            raise HTTPException(status_code=400, detail=f"'{body.path}' is not a directory.")
         except config.ProjectExistsError:
             raise HTTPException(status_code=409, detail=f"'{path}' is already a project.")
     logger.info(f"Project '{path}' added (trusted={body.trusted}, readonly={body.readonly})")
