@@ -20,7 +20,7 @@ these directories, and each one sets the agent's `scope`:
 agent replaces an agent file with the same name.
 
 `geenii agents list` and the HTTP server also load the agents of every
-project registered in the user settings (`projects`, see
+trusted project registered in the user settings (`projects`, see
 [configuration.md](configuration.md)) from `<project>/.geenii/agents`, with
 scope `project`. A `project` agent's `working_dir` is set to its project
 directory (the directory containing `.geenii/agents`), overriding a value in

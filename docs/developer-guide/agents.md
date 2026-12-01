@@ -95,7 +95,7 @@ fills one, in this order (a later entry with the same name wins):
 2. the agent files in `config.agent_paths()` (see the
    [user guide](../user-guide/agents.md#defining-an-agent));
 3. the agents added by [plugins](#plugins);
-4. with `projects=True`, the agent files of every registered project
+4. with `projects=True`, the agent files of every trusted project
    (`<project>/.geenii/agents`).
 
 ### The global registry
@@ -105,7 +105,7 @@ fills one, in this order (a later entry with the same name wins):
 cached; `reload_global_agent_registry()` builds it again and returns it.
 `geenii agents inspect`, `FindBestAgentTask`, the [worker CLI](workers.md) and
 `ibc.known_agents()` use it. `geenii agents list` builds its own registry with
-`projects=True`, so it also shows the agents of all registered projects.
+`projects=True`, so it also shows the agents of all trusted projects.
 
 The registry is built lazily on purpose: building it loads plugins, and
 plugin modules import `geenii.agents` and `geenii.agent.tasks`, which import

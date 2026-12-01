@@ -138,7 +138,12 @@ definition file; the CLI can override it per-run with `--model`.
   resolved; relative paths and `~` are ignored with a warning), e.g. `{"/path/to/project/dir": {"trusted": true}}`. Checked with
   `config.is_project_dir(path)` and `config.is_project_dir_trusted(path)` (exact
   match); a project is only trusted when `trusted` is exactly `true`.
-  `config.project_paths()` lists the configured project directories.
+  `config.project_paths()` lists the configured project directories
+  (`trusted_only=True`: only the trusted ones). Agents are only loaded from
+  trusted projects. With `"readonly": true`, the HTTP API doesn't write files
+  in the project (any value other than `false` or `null` counts as readonly);
+  agent tools don't check it. `config.is_in_readonly_project(path)` tells
+  whether a path is in such a project.
   `config.get_project_dir(path)` returns the project directory containing `path`
   (the innermost one for nested projects), or `None`.
 - **`apps`** — per-app settings written by the geenii daemon

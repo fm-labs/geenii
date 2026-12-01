@@ -29,7 +29,7 @@ Interactive API docs are at `http://localhost:33311/docs` (OpenAPI at
 | `tools_routes.py` | `/tools` — tool definitions and direct execution |
 | `mcp_routes.py` | `/mcp` — configured MCP servers, their tools, and tool calls (see [mcp.md](mcp.md#http-api)) |
 | `skills_routes.py` | `/skills` — skills in the app's `SkillRegistry` (`app.state.skill_registry`), read-only |
-| `projects_routes.py` | `/projects` — projects configured in the user settings, read-only |
+| `projects_routes.py` | `/projects` — projects configured in the user settings, and the files of trusted projects (on top of `geenii/projects.py`) |
 | `stats_routes.py` | `/stats` — AI usage statistics from the usage log, calculated in `geenii/usage_stats.py` |
 | `ai_routes.py` | `/ai` — models, text/chat completion, image, speech, transcription |
 | `chat_routes.py` | `/chats` — agent chat sessions with streamed turns and tool approvals |
@@ -50,7 +50,7 @@ The `lifespan` in `server.py` builds the shared state once per process:
 
 | `app.state` | Built by | Contents |
 |---|---|---|
-| `agent_registry` | `init_global_agent_registry(projects=True)` | The built-in agents, all agent specs from `config.agent_paths()` (`$GEENII_WORKING_DIR/.geenii/agents/`, `~/.geenii/agents/`, `/var/geenii/agents/`, `/etc/geenii/agents/`), the agents added by [plugins](agents.md#plugins), plus `<project>/.geenii/agents/` of every project in the user settings (`config.project_paths()`); see [agents.md](agents.md#agent-registry) |
+| `agent_registry` | `init_global_agent_registry(projects=True)` | The built-in agents, all agent specs from `config.agent_paths()` (`$GEENII_WORKING_DIR/.geenii/agents/`, `~/.geenii/agents/`, `/var/geenii/agents/`, `/etc/geenii/agents/`), the agents added by [plugins](agents.md#plugins), plus `<project>/.geenii/agents/` of every trusted project in the user settings (`config.project_paths(trusted_only=True)`); see [agents.md](agents.md#agent-registry) |
 | `tool_registry` | `init_builtin_os_tools()`, `init_builtin_webtools()`, `McpToolLoader.attach()` | Built-in tools plus the tools of **all** servers in `mcp.json`. MCP servers are discovered in the background, so startup doesn't wait for them; their tools are added as each one becomes ready (see [mcp.md](mcp.md#background-loading)). Agents load their own MCP tools when they start, from the same loader |
 | `chat_sessions` | `dep_chat_sessions` (lazily, on first `/chats` request) | `ChatSessionStore` over `GEENII_CHAT_SESSIONS_DIR` |
 
@@ -68,8 +68,8 @@ All paths are relative to `/api/v1`.
 | `GET /agents/` | Bare array of agent specs (`name`, `label`, `description`, `model`, `system`, `tools`, `skills`, `mcp_servers`, `model_parameters`, `file_path`, `class_name`, `scope`, `working_dir`, `allowed_dirs`) |
 | `GET /agents/{name}` | One agent spec plus `instructions` (the markdown body of its spec file). 404 for unknown agents |
 | `GET /agents/{name}/commands` | `AgentCommand[]`: the built-in commands (`clear`, `compact` and the read-only info commands `self`, `usage`, `models`, `tools`, `context`, `help`; see [agents.md](agents.md#info-commands)) followed by one per configured skill. 404 for unknown agents |
-| `POST /agents/` | Body `{spec, instructions, scope}`: `spec` is the frontmatter (`AgentSpecInput`: `AgentSpec` without `file_path`/`scope`), `instructions` the markdown body, `scope` `user` (default), `project` or `global`. Writes `<agent dir of scope>/<name>.md` and adds the agent to the registry. 201 with the agent like `GET /agents/{name}`; 400 invalid name, 409 name or file taken, 422 invalid spec |
-| `PUT /agents/{name}` | Body `{spec, instructions}`. Replaces the agent's spec file and reloads it into the registry. A built-in agent (no `file_path`) gets a new file in the user agent directory. 400 when `spec.name` differs (no renames), 404 unknown, 409 if that user file already exists |
+| `POST /agents/` | Body `{spec, instructions, scope}`: `spec` is the frontmatter (`AgentSpecInput`: `AgentSpec` without `file_path`/`scope`), `instructions` the markdown body, `scope` `user` (default), `project` or `global`. Writes `<agent dir of scope>/<name>.md` and adds the agent to the registry. 201 with the agent like `GET /agents/{name}`; 400 invalid name, 403 readonly project (`project` scope), 409 name or file taken, 422 invalid spec |
+| `PUT /agents/{name}` | Body `{spec, instructions}`. Replaces the agent's spec file and reloads it into the registry. A built-in agent (no `file_path`) gets a new file in the user agent directory. 400 when `spec.name` differs (no renames), 403 if the file is in a readonly project (`project` scope), 404 unknown, 409 if that user file already exists |
 | `GET /tools/` | Bare array of tool definitions (`name`, `type`, `description`, `parameters` as JSON Schema) |
 | `POST /tools/{name}/execute` | Body: the tool arguments as a JSON object. Returns a `ToolCallResult` (`text`, `structured_content`, `is_error`). The tool runs in `GEENII_WORKING_DIR`. The call is logged to the tool-use log with caller `web:tools`. 404 for unknown tools |
 | `GET /mcp/servers` | Configured MCP servers (`env` values masked); `?reload=true` re-reads `mcp.json` |
@@ -84,7 +84,15 @@ All paths are relative to `/api/v1`.
 | `POST /mcp/servers/{name}/reload` | Discovers the server's tools again in the background, bypassing the cache. 202 with its status, 404 unknown |
 | `GET /skills/` | The skills in the registry, sorted by name: `name`, `path`, `source` (the skill path it was loaded from), `description`, `triggers`, `allowed_tools`, `metadata`, `scripts`, `used_by` (agents listing it). Skills whose SKILL.md can't be parsed are skipped at startup |
 | `GET /skills/{name}` | The entry plus `instructions` (the markdown body of SKILL.md). 404 for unknown skills |
-| `GET /projects/` | `ProjectInfo[]`: the projects from the user settings' `projects` key (`config.get_projects()`): `path` (resolved), `trusted` (`"trusted": true`), `exists` (the directory exists) |
+| `GET /projects/` | `ProjectInfo[]`: the projects from the user settings' `projects` key (`config.get_projects()`): `id` (derived from the path), `name` (directory name), `path` (resolved), `trusted` (`"trusted": true`), `readonly` (`"readonly": true`), `exists` (the directory exists) |
+| `GET /projects/{id}` | `ProjectDetails`: the `ProjectInfo` fields, plus the `agents` (`.geenii/agents/*.md`: `name`, `path`, `label`, `description`, `model`, `tools`, `skills`, `mcp_servers`, `error`), `skills` (`.geenii/skills/*/SKILL.md`: `name`, `path`, `description`, `triggers`, `allowed_tools`, `error`) and `mcp_servers` (`.geenii/mcp.json`: `name`, `path`, `type`, `url`, `command`, `args`, `env`, `headers`, `error`; `env` and `headers` values masked, `${VAR}` not expanded, servers not contacted) defined in the project, read on every request. `path` is relative to the project directory; invalid definitions are listed with an `error` (an invalid `mcp.json` as a single entry named `mcp.json`). `git` (`utils/git_util.py`) is `{branch, commit: {hash, author, date, subject}, upstream, ahead, behind, status: {clean, staged, unstaged, untracked, conflicts}, remotes, error}`, or `null` if the project directory isn't the root of a git repository or worktree; `branch` is `null` for a detached HEAD, remote urls have no credentials, and `ahead`/`behind` are as of the last fetch. All are `null` for untrusted and missing projects. 404 unknown |
+| `POST /projects/` | Body `{path, trusted, readonly}`: the absolute `path` of an existing directory; `trusted` and `readonly` default to false. Saves the resolved path in the user settings. 201 with the `ProjectInfo`; 400 invalid path or not a directory, 409 already a project. Adding a trusted project reloads the agent registry |
+| `DELETE /projects/{id}` | Removes the project from the user settings; its directory is not touched. 204, 404 unknown. Removing a trusted project reloads the agent registry |
+| `GET /projects/{id}/settings` | `{trusted, readonly}`. Also for untrusted and missing projects. 404 unknown |
+| `PATCH /projects/{id}/settings` | Body: any of `trusted`, `readonly` (booleans); those left out are not changed. Saves them in the user settings, keeping other keys of the project, and returns `{trusted, readonly}`. A change of `trusted` reloads the agent registry. 404 unknown, 422 invalid or unknown settings |
+| `GET /projects/{id}/dir?path=` | `{path, entries}`: a directory of the project (default: the project directory), not recursive, directories first. Entries have `name`, `path`, `type` (`dir`, `file`, `other`), `symlink`, `size` (files only), `modified` (unix timestamp). Symlinks have the type of their target, or `other` if they are broken or lead out of the project. See [Project files](#project-files) |
+| `GET /projects/{id}/file?path=` | `{path, size, modified, encoding, content}`: `encoding` is `utf-8`, or `base64` for files that aren't valid UTF-8 |
+| `PUT /projects/{id}/file?path=` | Body `{content, encoding, create_dirs}`: `encoding` `utf-8` (default) or `base64`. Creates (201) or atomically replaces (200) the file; returns `{path, size, modified}`. Missing parent directories are a 404 unless `create_dirs` is true. 400 invalid base64, 403 readonly project |
 | `GET /stats/usage` | Usage from `{GEENII_CACHE_DIR}/logs/ai-usage-*.log` over a range of local days: `?days=30` (default; `0` for all days with usage), or `start`/`end` (ISO dates, `end` defaults to today). Returns `totals`, `daily` (every day of the range, with `tokens_by_provider`), `hourly` (calls per hour of day), and `by_provider` / `by_model` / `by_source` / `by_task` sorted by tokens. Each log file's per-day aggregates are cached in memory and in `{GEENII_CACHE_DIR}/stats/`, keyed by the file's size and mtime; `?refresh=true` recalculates. 400 if `start` is after `end` |
 | `GET /ai/models` | `AIModelInfo[]` |
 | `POST /ai/completion` | One-shot text completion |
@@ -119,6 +127,15 @@ All paths are relative to `/api/v1`.
 `POST /tools/{name}/execute` runs the tool with an empty env and **no HITL
 approval** — it is an admin endpoint, so it can run arbitrary shell commands
 through `bash` and `python`.
+
+### Project files
+
+The `/projects/{id}/dir` and `/projects/{id}/file` routes only work for projects marked as
+`"trusted": true` (403 otherwise). Files in a project marked as `"readonly": true` can't be written (403), also
+not through a project around it; with nested projects the innermost one decides. `path` is relative to the project directory; absolute paths are a 400.
+Paths are resolved before use, and those that lead out of the project (`..`, symlinks) are a 403.
+Missing paths are a 404, and paths of the wrong kind (e.g. reading a directory) a 400.
+Files are limited to 10 MB (`projects.MAX_FILE_SIZE`, else 413).
 
 ## Errors
 
