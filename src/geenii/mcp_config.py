@@ -40,7 +40,7 @@ def get_mcp_config_for_server(server_name: str, compile: bool = False) -> dict |
 
     server_conf = _config["mcpServers"][server_name]
     if compile:
-        server_conf = _expand_env_vars_in_server_config(copy.deepcopy(server_conf), dict(**_config.get("env", {})))
+        server_conf = expand_server_config(server_conf, dict(**_config.get("env", {})))
     return server_conf
 
 
@@ -80,6 +80,11 @@ def expand_env_vars(q: str | None, env_vars: dict) -> str | None:
 
     # unknown variables are left untouched
     return re.sub(r"\$\{(\w+)\}", lambda m: str(env_vars.get(m.group(1), m.group(0))), q)
+
+
+def expand_server_config(server_config: dict, env_vars: dict[str, str]) -> dict:
+    """A copy of a server config with `${VAR}` replaced."""
+    return _expand_env_vars_in_server_config(copy.deepcopy(server_config), env_vars)
 
 
 def _expand_env_vars_in_server_config(server_config: dict, env_vars: dict[str, str]) -> dict:

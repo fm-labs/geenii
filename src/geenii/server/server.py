@@ -9,15 +9,16 @@ from fastapi.staticfiles import StaticFiles
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from geenii import project_mcp
 from geenii.config import APP_VERSION, MCP_AUTOLOAD, WWW_DIR, get_cors_settings
 from geenii.datamodels import Problem
 from geenii.g import init_global_agent_registry, init_global_skill_registry
 from geenii.ibc.tools import init_builtin_ibc_tools_stubs
 from geenii.logs import init_logging
+from geenii.mcp_loader import get_mcp_loader, shutdown_mcp_loader
 from geenii.plugins import load_plugins, plugin_tools
 from geenii.server.router import app_router
 from geenii.tool.registry import ToolRegistry
-from geenii.mcp_loader import get_mcp_loader, shutdown_mcp_loader
 from geenii.tools import init_builtin_os_tools, init_builtin_webtools
 
 # Same setup as the CLI (honours GEENII_LOGGING / GEENII_LOG_NAME). A no-op when the CLI
@@ -135,6 +136,7 @@ async def lifespan(app: FastAPI):
     finally:
         # cancels queued MCP discoveries; running ones finish in their threads
         shutdown_mcp_loader()
+        project_mcp.shutdown()
         # await app.state.chat_server.stop()
         # await app.state.scheduler.stop()
         # await app.state.supervisor.stop()

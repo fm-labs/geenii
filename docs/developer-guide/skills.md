@@ -72,6 +72,9 @@ needed, so edits take effect without restarting.
 2. `~/.geenii/skills` (user)
 3. Every directory listed in `skill_dirs` in `~/.geenii/settings.json`
 
+For [project agents](agents.md#project-agents), the skills of their project
+(`<project>/.geenii/skills`) come first.
+
 A skill is any subdirectory containing a `SKILL.md`. Names must be unique;
 registering a duplicate name raises an error.
 

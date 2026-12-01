@@ -26,6 +26,9 @@ class McpTool(Tool):
         self.mcp_server_id = mcp_server_id
         self.type = "mcp_tool"
 
+    def get_client(self) -> McpClient:
+        return get_mcp_client_for_server(self.mcp_server_id)
+
     def invoke(
         self,
         args: dict[str, Any],
@@ -34,7 +37,7 @@ class McpTool(Tool):
         ctx: ToolCallContext,
     ) -> ToolCallResult:
         try:
-            client: McpClient = get_mcp_client_for_server(self.mcp_server_id)
+            client = self.get_client()
             result = client.call_tool(self._mcp_fn_name, args=args)
         except Exception as e:
             result = e

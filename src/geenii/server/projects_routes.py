@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from starlette.requests import Request
 from starlette.responses import Response
 
-from geenii import config, projects
+from geenii import config, project_mcp, projects
 from geenii.datamodels import Problem
 from geenii.g import init_global_agent_registry
 from geenii.projects import Project
@@ -39,6 +39,7 @@ class ProjectDetails(ProjectInfo):
     optional field per topic, filled in by _project_details()."""
 
     # None if the project isn't trusted or doesn't exist
+    default_agent: str | None = None  # name of the built-in agent of the project, see GET /agents/{name}
     agents: list[projects.ProjectAgent] | None = None
     skills: list[projects.ProjectSkill] | None = None
     mcp_servers: list[projects.ProjectMcpServer] | None = None
@@ -126,6 +127,7 @@ def _project_details(project: Project) -> ProjectDetails:
     # Metadata read from the project directory must consider that the project may be untrusted, or not exist
     details = ProjectDetails(**_project_info(project).model_dump())
     if project.trusted and project.exists:
+        details.default_agent = project.default_agent
         details.agents = projects.list_agents(project)
         details.skills = projects.list_skills(project)
         details.mcp_servers = projects.list_mcp_servers(project)
@@ -153,7 +155,9 @@ TrustedProject = Annotated[Project, Depends(dep_trusted_project)]
 
 
 def _reload_agents(request: Request) -> None:
-    """To be called when the trusted projects changed: agents are only loaded from those."""
+    """To be called when the trusted projects changed (agents are only loaded from those), or whether one of them
+    is readonly (its default agent has other tools then)."""
+    project_mcp.close_untrusted_clients()
     agent_registry = getattr(request.app.state, "agent_registry", None)
     if agent_registry is not None:
         init_global_agent_registry(agent_registry, projects=True)
@@ -275,11 +279,12 @@ def update_project_settings(
         with _settings_errors(project.id):
             config.update_project_settings(project.path, values)
         logger.info(f"Settings of project '{project.path}' changed: {values}")
-    if values.get("trusted", project.trusted) != project.trusted:
-        _reload_agents(request)
-    return ProjectSettings(
+    settings = ProjectSettings(
         trusted=values.get("trusted", project.trusted), readonly=values.get("readonly", project.readonly)
     )
+    if settings.trusted != project.trusted or (settings.trusted and settings.readonly != project.readonly):
+        _reload_agents(request)
+    return settings
 
 
 @router.get("/{project_id}/dir", responses=FILE_RESPONSES)

@@ -11,9 +11,10 @@ import pydantic
 
 from geenii.agent.registry import AgentRegistry
 from geenii.datamodels import ModelMessage
-from geenii.g import init_agent
+from geenii.g import init_agent, init_agent_for_project
 from geenii.hitl import WebHumanInTheLoopController
 from geenii.memory import FileChatMemory
+from geenii.projects import get_agent_project
 from geenii.server.web_runner import WebAgentRunner
 
 logger = logging.getLogger(__name__)
@@ -148,7 +149,11 @@ class ChatSessionStore:
                 raise ValueError(f"Agent '{info.agent}' of chat {context_id} is no longer configured.")
             hitl = WebHumanInTheLoopController(approval_timeout=self.approval_timeout)
             memory = FileChatMemory(str(self.session_dir(context_id) / MEMORY_FILE))
-            agent = init_agent(spec, context_id=context_id, memory=memory, hitl=hitl)
+            project = get_agent_project(spec)
+            if project is not None:
+                agent = init_agent_for_project(project, spec, context_id=context_id, memory=memory, hitl=hitl)
+            else:
+                agent = init_agent(spec, context_id=context_id, memory=memory, hitl=hitl)
             runner = WebAgentRunner(agent, hitl)
             self._runners[context_id] = runner
             self._evict()

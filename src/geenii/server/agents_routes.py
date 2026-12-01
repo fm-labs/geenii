@@ -16,7 +16,8 @@ from geenii.agent.registry import AgentRegistry, AgentSpec
 from geenii.agents import Agent
 from geenii.config import agent_paths, is_in_readonly_project
 from geenii.datamodels import AgentCommand, Problem
-from geenii.g import init_global_agent_registry
+from geenii.g import init_global_agent_registry, project_skill_registry
+from geenii.projects import default_agent_spec, get_agent_project, is_default_agent_spec
 from geenii.skills import SkillRegistry
 
 logger = logging.getLogger(__name__)
@@ -146,6 +147,8 @@ def _write_spec_file(
         raise HTTPException(status_code=500, detail=f"Could not write '{path}': {e.strerror or e}")
     loaded = AgentSpec.from_md_file(str(path))
     loaded.scope = scope
+    if scope == "project":
+        loaded.working_dir = str(path.parent.parent.parent.resolve())
     agent_registry.configs[loaded.name] = loaded
     logger.info(f"Agent spec '{loaded.name}' written to '{path}'.")
     return loaded
@@ -230,7 +233,10 @@ def list_agent_commands(name: str, agent_registry: AgentRegistry = Depends(dep_a
         raise HTTPException(status_code=404, detail=f"Agent '{name}' not found.")
 
     commands = [AgentCommand(command=c, description=d) for c, d in Agent.BUILTIN_COMMANDS.items()]
-    skills = SkillRegistry()
+    project = get_agent_project(spec)
+    if project is not None and is_default_agent_spec(project, spec):
+        spec = default_agent_spec(project) or spec  # its skills may have changed
+    skills = project_skill_registry(project) if project is not None else SkillRegistry()
     for skill_name in sorted(spec.skills or []):
         # the macro handler matches lowercased names, and built-in commands win over skills
         if skill_name.lower() in Agent.BUILTIN_COMMANDS:

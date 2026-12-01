@@ -20,8 +20,8 @@ List all configured agents, sorted by name: first as a plain list, then as a
 table with name, description (cut to 60 characters), scope, class name and
 working directory. Lists the built-in agents, the agent files of the working
 directory, `~/.geenii`, `/var/geenii` and `/etc/geenii`, and the agents added
-by plugins and the agents of all trusted projects registered in the user settings
-(see [projects](projects.md)). `inspect` only finds the agents of the working
+by plugins and the agents (including the default agents) of all trusted projects
+registered in the user settings (see [projects](projects.md)). `inspect` only finds the agents of the working
 directory, not those of other projects.
 
 ### inspect

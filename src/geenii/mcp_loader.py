@@ -207,7 +207,16 @@ class McpToolLoader:
 
         A server that fails, or is not loaded within `timeout` seconds overall, is skipped with a warning.
         """
-        futures = {name: self.ensure(name) for name in self._resolve(names)}
+        for name, tools in self.wait(self._resolve(names), timeout=timeout).items():
+            registry.register_mcp_tools(mcp_server_id=name, tool_definitions=tools)
+
+    def wait(self, names: Iterable[str], timeout: float | None = None) -> dict[str, list[dict]]:
+        """The tools of the given servers (which are not looked up in the config), waiting for their discovery.
+
+        A server without tools, that fails, or is not loaded within `timeout` seconds overall, is left out.
+        """
+        futures = {name: self.ensure(name) for name in names}
+        loaded = {}
         deadline = None if timeout is None else time.monotonic() + timeout
         for name, fut in futures.items():
             remaining = None if deadline is None else max(0.0, deadline - time.monotonic())
@@ -220,7 +229,8 @@ class McpToolLoader:
                 logger.error(f"MCP server '{name}' is not available, continuing without its tools: {e}")
                 continue
             if tools:
-                registry.register_mcp_tools(mcp_server_id=name, tool_definitions=tools)
+                loaded[name] = tools
+        return loaded
 
     # -- status ---------------------------------------------------------------
 

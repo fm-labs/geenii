@@ -29,6 +29,15 @@ from geenii.config import (
     project_paths,
     skill_paths,
 )
+from geenii.project_mcp import register_tools as register_project_mcp_tools
+from geenii.projects import (
+    Project,
+    default_agent_spec,
+    get_skill,
+    is_default_agent_spec,
+    list_projects,
+    mcp_server_configs,
+)
 from geenii.skills import SkillRegistry
 from geenii.utils.os_util import get_user_home_dir
 from geenii.utils.system_util import get_system_report
@@ -80,6 +89,12 @@ def init_global_agent_registry(registry: AgentRegistry | None = None, projects: 
     registry._specs.update({"claude": AgentSpec(name="claude", model="anthropic:claude-opus-4-6", scope="global")})
     # deepseek
     #registry._agent_configs.update({"deepseek": AgentSpec(name="deepseek", model="ollama:deepseek:v1", scope="global")})
+
+    # the default agent of each trusted project; agent md files with the same name take precedence
+    if projects:
+        for spec in map(default_agent_spec, list_projects()):
+            if spec is not None:
+                registry._specs[spec.name] = spec
 
     for agent_dir, scope in set(agent_paths()):
         registry.load_from_directory(agent_dir, scope=scope)
@@ -177,13 +192,18 @@ def init_agent(
     *,
     memory: ChatMemory | None = None,
     hitl: HumanInTheLoopController | None = None,
+    tool_registry: ToolRegistry | None = None,
+    skill_registry: SkillRegistry | None = None,
+    loaded_mcp_servers: set[str] | None = None,
 ) -> BaseAgent:
-    """Create a new agent instance from its spec. `memory` and `hitl` override the agent's defaults."""
+    """Create a new agent instance from its spec. `memory` and `hitl` override the agent's defaults. The agent's tools
+    and skills are added to `tool_registry` and `skill_registry`, if given; the former already has the tools of
+    `loaded_mcp_servers`."""
     # todo check model provider configuration
     # todo check model availability
     logger.info(f"Loading agent '{agent_spec.name}' with class '{agent_spec.class_name}'.")
 
-    tool_registry = ToolRegistry()
+    tool_registry = ToolRegistry() if tool_registry is None else tool_registry
     if agent_spec.tools is not None:
         wanted = set(agent_spec.tools)
         if wanted & {"read", "write", "bash"}:
@@ -198,11 +218,12 @@ def init_agent(
             if _plugin_tools.has(tool) and not tool_registry.has(tool):
                 tool_registry.register(_plugin_tools.get(tool))
 
-    if agent_spec.mcp_servers is not None and len(agent_spec.mcp_servers) > 0:
+    mcp_servers = set(agent_spec.mcp_servers or []) - (loaded_mcp_servers or set())
+    if mcp_servers:
         # waits for servers that are still loading in the background, up to the timeout
-        init_mcp_server_tools(tool_registry, set(agent_spec.mcp_servers), timeout=MCP_AGENT_WAIT_TIMEOUT)
+        init_mcp_server_tools(tool_registry, mcp_servers, timeout=MCP_AGENT_WAIT_TIMEOUT)
 
-    skill_registry = SkillRegistry()
+    skill_registry = SkillRegistry() if skill_registry is None else skill_registry
     if agent_spec.skills is not None:
         for skill in agent_spec.skills:
             logger.info(f"Adding skill '{skill}' to agent '{agent_spec.name}'.")
@@ -247,6 +268,53 @@ def init_agent(
     except Exception as e:
         logger.error(f"Error loading agent class '{agent_class_name}': {e!s}", exc_info=e)
         raise ValueError(f"Error loading agent class '{agent_class_name}': {e!s}")
+
+
+def init_agent_for_project(
+    project: Project,
+    agent_spec: AgentSpec,
+    context_id: str | None = None,
+    model: str | None = None,
+    *,
+    memory: ChatMemory | None = None,
+    hitl: HumanInTheLoopController | None = None,
+) -> BaseAgent:
+    """
+    Create a new instance of an agent of a project (see projects.get_agent_project()), like init_agent().
+
+    The spec's skills and MCP servers are those defined in the project, or else the global ones with that name. The
+    default agent gets all of the project's, as they are now, and may call all tools of these MCP servers.
+    """
+    if not project.trusted:
+        raise ValueError(f"Project '{project.path}' is not trusted.")
+    is_default = is_default_agent_spec(project, agent_spec)
+    if is_default:
+        agent_spec = default_agent_spec(project)
+        if agent_spec is None:
+            raise ValueError(f"Project directory '{project.path}' does not exist.")
+
+    tool_registry = ToolRegistry()
+    configured = mcp_server_configs(project)
+    project_servers = [name for name in agent_spec.mcp_servers or [] if name in configured]
+    mcp_tools = register_project_mcp_tools(tool_registry, project, project_servers, timeout=MCP_AGENT_WAIT_TIMEOUT)
+    if is_default:
+        agent_spec.tools = [*agent_spec.tools, *mcp_tools]
+
+    return init_agent(
+        agent_spec,
+        context_id=context_id,
+        model=model,
+        memory=memory,
+        hitl=hitl,
+        tool_registry=tool_registry,
+        skill_registry=project_skill_registry(project),
+        loaded_mcp_servers=set(project_servers),
+    )
+
+
+def project_skill_registry(project: Project) -> SkillRegistry:
+    """An empty skill registry that loads skills from the project first."""
+    return SkillRegistry(find=lambda name: get_skill(project, name))
 
 
 def init_default_agent(context_id: str | None = None) -> BaseAgent:

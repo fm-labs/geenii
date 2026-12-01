@@ -1,6 +1,7 @@
 import logging
 import os
 import re
+from collections.abc import Callable
 from functools import cached_property
 from pathlib import Path
 
@@ -69,8 +70,12 @@ class SkillRegistry:
     Registry for managing skills. Provides methods to register, retrieve, and load skills from the filesystem.
     """
 
-    def __init__(self):
+    def __init__(self, find: Callable[[str], SkillSpec | None] | None = None):
+        """
+        :param find: looks up a skill by name when it is loaded, before the skill paths are searched.
+        """
         self.skills = {}
+        self._find = find
 
     def get(self, skill_name) -> SkillSpec | None:
         return self.skills.get(skill_name)
@@ -93,6 +98,11 @@ class SkillRegistry:
             skill = self.skills.get(skill_name, None)
             if skill:
                 logger.info(f"Skill '{skill_name}' already loaded.")
+                return skill
+
+            skill = self._find(skill_name) if self._find else None
+            if skill:
+                self.register(skill)
                 return skill
 
             skill_dir = locate_skill_path(skill_name)

@@ -70,7 +70,9 @@ also takes overrides: `model` replaces the spec's model, `memory` the
 and `hitl` the approval controller (see [HITL](#human-in-the-loop-hitl)). It
 resolves the agent's environment (`AgentEnvStore`), imports the class named in
 the spec's `class_name` (default `geenii.agents.Agent`), and raises
-`ValueError` if that fails.
+`ValueError` if that fails. `tool_registry` (which already has the tools of
+`loaded_mcp_servers`) and `skill_registry` are for
+[project agents](#project-agents).
 
 On the first `process()` call, `BaseAgent._initialize()` runs once (lazily, so
 subclasses can finish their own `__init__` first). For `Agent` it only warns
@@ -92,11 +94,48 @@ fills one, in this order (a later entry with the same name wins):
 1. the built-in specs `default` (`RoutingAgent`, `DEFAULT_COMPLETION_MODEL`),
    `chatgpt` (`openai:gpt-4o-mini`) and `claude`
    (`anthropic:claude-opus-4-6`), all `global`;
-2. the agent files in `config.agent_paths()` (see the
+2. with `projects=True`, the [default agent](#project-default-agents) of every
+   trusted project;
+3. the agent files in `config.agent_paths()` (see the
    [user guide](../user-guide/agents.md#defining-an-agent));
-3. the agents added by [plugins](#plugins);
-4. with `projects=True`, the agent files of every trusted project
+4. the agents added by [plugins](#plugins);
+5. with `projects=True`, the agent files of every trusted project
    (`<project>/.geenii/agents`).
+
+### Project agents
+
+`projects.get_agent_project(spec)` is the trusted, existing project an agent
+belongs to: agents with scope `project` whose `working_dir` is the project
+directory, and the project's [default agent](#project-default-agents) (also if
+an agent file replaces it). For these, the chat server calls
+`init_agent_for_project(project, spec, ...)` instead of `init_agent()`:
+
+- **Skills:** names in the spec's `skills` are looked up in the project
+  (`projects.get_skill()`, by skill or directory name), then in the global skill
+  paths. The same goes for skills activated with `/<skill>`
+  (`project_skill_registry()`).
+- **MCP servers:** names in the spec's `mcp_servers` defined in the project's
+  `.geenii/mcp.json` are loaded from there
+  (see [MCP servers of projects](mcp.md#mcp-servers-of-projects)), the others
+  from the global config. The spec's `tools` must still list their tools.
+- **The default agent** gets all skills and MCP servers of the project, as they
+  are when the instance is created, and may call all tools of these servers. In
+  a readonly project it gets no MCP servers, as their tools could write.
+
+### Project default agents
+
+`projects.default_agent_spec(project)` builds the default agent of a trusted,
+existing project: `project-<project id>` (`Project.default_agent`), scope
+`project`, labelled with the directory name, with the project directory as
+`working_dir`, `DEFAULT_COMPLETION_MODEL`, and the default system prompt plus
+the project's name and path. Its tools are `read`, `write` and `bash`; only
+`read` if the project is readonly. Its `skills` and `mcp_servers` are those of
+the project (see [above](#project-agents)). It has no spec file, so
+`PUT /agents/{name}` saves a replacement in the user agent directory.
+
+Like all agents of other projects, default agents are only in registries built
+with `projects=True` (the HTTP server's), so `geenii agent -n`, workers, agent
+routing and `@agent` handoffs don't find them.
 
 ### The global registry
 

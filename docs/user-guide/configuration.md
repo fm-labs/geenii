@@ -143,7 +143,8 @@ definition file; the CLI can override it per-run with `--model`.
   (`trusted_only=True`: only the trusted ones). Agents are only loaded from
   trusted projects. With `"readonly": true`, the HTTP API doesn't write files
   in the project (any value other than `false` or `null` counts as readonly);
-  agent tools don't check it. `config.is_in_readonly_project(path)` tells
+  agent tools don't check it, but the project's default agent only gets the
+  `read` tool. `config.is_in_readonly_project(path)` tells
   whether a path is in such a project.
   `config.get_project_dir(path)` returns the project directory containing `path`
   (the innermost one for nested projects), or `None`.

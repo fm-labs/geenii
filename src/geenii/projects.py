@@ -11,8 +11,10 @@ import hashlib
 import json
 import logging
 import os
+import re
 import stat
 import tempfile
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -20,8 +22,9 @@ from typing import Literal
 import pydantic
 
 from geenii import config
+from geenii.agent.base import DEFAULT_AGENT_SYSTEM_PROMPT
 from geenii.agent.registry import AgentSpec
-from geenii.mcp_config import MASKED_VALUE, get_mcp_server_type
+from geenii.mcp_config import MASKED_VALUE, expand_server_config, get_mcp_server_type, read_root_mcp_config
 from geenii.skills import SkillSpec
 
 logger = logging.getLogger(__name__)
@@ -36,6 +39,13 @@ os.umask(_UMASK)
 AGENTS_DIR = ".geenii/agents"
 SKILLS_DIR = ".geenii/skills"
 MCP_CONFIG_PATH = f".geenii/{config.MCP_CONFIG_FILE}"
+
+# of the default agent
+DEFAULT_AGENT_TOOLS = ("read", "write", "bash")
+DEFAULT_AGENT_TOOLS_READONLY = ("read",)  # bash could write
+
+# MCP server names that can be part of a tool name
+_MCP_SERVER_NAME_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
 
 EntryType = Literal["dir", "file", "other"]
 
@@ -70,6 +80,11 @@ class Project:
     @property
     def exists(self) -> bool:
         return os.path.isdir(self.path)
+
+    @property
+    def default_agent(self) -> str:
+        """The name of the project's default agent. Unique, as directory names of projects may be the same."""
+        return f"project-{self.id}"
 
 
 @dataclass(frozen=True)
@@ -284,6 +299,55 @@ def _list_optional_dir(project: Project, path: str) -> list[Entry]:
         return []
 
 
+def default_agent_spec(project: Project) -> AgentSpec | None:
+    """The built-in agent that works in the project directory, or None if the project isn't trusted or doesn't exist.
+    In a readonly project it can only read files. It has all skills of the project, and its MCP servers, unless the
+    project is readonly (their tools could write)."""
+    if not project.trusted or not project.exists:
+        return None
+    name = _printable(project.name)
+    tools = DEFAULT_AGENT_TOOLS_READONLY if project.readonly else DEFAULT_AGENT_TOOLS
+    context = (
+        "PROJECT:\n\n"
+        f"You work on the project {json.dumps(name, ensure_ascii=False)}, in the directory "
+        f"{json.dumps(_printable(project.path), ensure_ascii=False)}. It is your working directory: relative paths are "
+        "relative to it. Stay inside of it, unless the user asks otherwise."
+    )
+    if project.readonly:
+        context += " The project is readonly: you can't change any files."
+    return AgentSpec(
+        name=project.default_agent,
+        label=name,
+        description=f"Default agent of the project '{name}': answers questions about its files"
+        + ("" if project.readonly else ", and works on them"),
+        model=config.DEFAULT_COMPLETION_MODEL,
+        system=f"{DEFAULT_AGENT_SYSTEM_PROMPT.strip()}\n\n{context}",
+        tools=list(tools),
+        skills=list(dict.fromkeys(s.name for s in list_skills(project) if s.error is None)),
+        mcp_servers=[] if project.readonly else list(mcp_server_configs(project)),
+        scope="project",
+        working_dir=project.path,
+    )
+
+
+def is_default_agent_spec(project: Project, spec: AgentSpec) -> bool:
+    """Whether it is the built-in default agent of the project, and not an agent file that replaces it."""
+    return spec.name == project.default_agent and spec.file_path is None
+
+
+def get_agent_project(spec: AgentSpec) -> Project | None:
+    """The trusted, existing project that an agent belongs to: its default agent (or the agent file that replaces it),
+    and the agents defined in it."""
+    for project in list_projects():
+        if not project.trusted or not project.exists:
+            continue
+        if spec.name == project.default_agent:
+            return project
+        if spec.scope == "project" and spec.working_dir and os.path.realpath(spec.working_dir) == project.path:
+            return project
+    return None
+
+
 def list_agents(project: Project) -> list[ProjectAgent]:
     """The agents defined in the project (`.geenii/agents/*.md`), sorted by name; invalid ones have an `error`."""
     agents = []
@@ -308,9 +372,8 @@ def list_agents(project: Project) -> list[ProjectAgent]:
     return sorted(agents, key=lambda a: (a.name, a.path))
 
 
-def list_skills(project: Project) -> list[ProjectSkill]:
-    """The skills defined in the project (`.geenii/skills/*/SKILL.md`), sorted by name; invalid ones have an `error`."""
-    skills = []
+def _read_skills(project: Project) -> Iterator[tuple[Entry, SkillSpec | Exception]]:
+    """The skill directories of the project, with their skill, or the error if it is invalid."""
     for entry in _list_optional_dir(project, SKILLS_DIR):
         if entry.type != "dir":
             continue
@@ -321,6 +384,28 @@ def list_skills(project: Project) -> list[ProjectSkill]:
             if not md_path.is_file():
                 continue
             spec = SkillSpec.from_path(resolve_path(project, entry.path))
+        except Exception as e:
+            yield entry, e
+        else:
+            yield entry, spec
+
+
+def get_skill(project: Project, name: str) -> SkillSpec | None:
+    """A skill defined in the project, by its name or the name of its directory."""
+    skills = [(e, s) for e, s in _read_skills(project) if isinstance(s, SkillSpec)]
+    by_name = (s for _, s in skills if s.name == name)
+    by_dir = (s for e, s in skills if e.name == name)
+    return next(by_name, None) or next(by_dir, None)
+
+
+def list_skills(project: Project) -> list[ProjectSkill]:
+    """The skills defined in the project (`.geenii/skills/*/SKILL.md`), sorted by name; invalid ones have an `error`."""
+    skills = []
+    for entry, spec in _read_skills(project):
+        path = f"{entry.path}/SKILL.md"
+        if isinstance(spec, Exception):
+            skill = ProjectSkill(name=entry.name, path=path, error=str(spec))
+        else:
             skill = ProjectSkill(
                 name=spec.name,
                 path=path,
@@ -328,13 +413,12 @@ def list_skills(project: Project) -> list[ProjectSkill]:
                 triggers=spec.triggers,
                 allowed_tools=spec.allowed_tools or [],
             )
-        except Exception as e:
-            skill = ProjectSkill(name=entry.name, path=path, error=str(e))
         skills.append(skill)
     return sorted(skills, key=lambda s: (s.name, s.path))
 
 
-def _read_mcp_servers(project: Project) -> dict:
+def _read_mcp_config(project: Project) -> dict:
+    """The project's mcp.json, with an object for `mcpServers`."""
     data, _ = read_file(project, MCP_CONFIG_PATH)
     content = json.loads(data)
     # JSON escapes may hold lone surrogates, which can't be encoded in a response
@@ -344,7 +428,40 @@ def _read_mcp_servers(project: Project) -> dict:
     servers = content.get("mcpServers", {})
     if not isinstance(servers, dict):
         raise ValueError("'mcpServers' must be an object")  # noqa: TRY004
-    return servers
+    return {**content, "mcpServers": servers}
+
+
+def mcp_server_configs(project: Project) -> dict[str, dict]:
+    """The valid MCP servers defined in the project, by name, ready for a client: with `${VAR}` expanded (the `env`
+    of the user's mcp.json and of the project's, which wins), and the project directory as working directory."""
+    try:
+        content = _read_mcp_config(project)
+    except FileNotFoundError:
+        return {}
+    except Exception as e:
+        logger.warning(f"Could not read '{MCP_CONFIG_PATH}' of project '{project.path}': {e}")
+        return {}
+    env = {}
+    try:
+        env.update(read_root_mcp_config().get("env") or {})
+    except Exception as e:
+        logger.warning(f"Could not read the user's MCP config: {e}")
+    if isinstance(content.get("env"), dict):
+        env.update(content["env"])
+
+    configs = {}
+    for name, conf in content["mcpServers"].items():
+        if not _MCP_SERVER_NAME_PATTERN.fullmatch(name) or _mcp_server(name, conf).error is not None:
+            logger.warning(f"Skipping invalid MCP server '{name}' of project '{project.path}'")
+            continue
+        expanded = expand_server_config(conf, env)
+        if expanded.get("command"):
+            cwd = expanded.get("cwd")
+            expanded["cwd"] = os.path.normpath(os.path.join(project.path, cwd if isinstance(cwd, str) else ""))
+            # otherwise, the process would keep running after the client is closed
+            expanded.setdefault("keep_alive", False)
+        configs[name] = expanded
+    return configs
 
 
 def _mcp_server(name: str, conf: object) -> ProjectMcpServer:
@@ -371,7 +488,7 @@ def list_mcp_servers(project: Project) -> list[ProjectMcpServer]:
     """The MCP servers defined in the project (`.geenii/mcp.json`), sorted by name; invalid ones have an `error`.
     Values are as in the file (`${VAR}` is not expanded), with `env` and `headers` masked. Servers are not contacted."""
     try:
-        servers = _read_mcp_servers(project)
+        servers = _read_mcp_config(project)["mcpServers"]
     except FileNotFoundError:
         return []
     except Exception as e:

@@ -22,6 +22,7 @@ Geenii does not host an MCP server itself, and does not use MCP prompts yet.
 | `geenii/tool/registry.py` | `ToolRegistry.register_mcp_tools()` turns a `tools/list` result into `McpTool`s |
 | `geenii/tools.py` | `read_mcp_server_tools()` (discovery, cached) and `init_mcp_server_tools()` |
 | `geenii/mcp_loader.py` | `McpToolLoader`: discovers servers' tools in the background, once per server, and tracks their load status |
+| `geenii/project_mcp.py` | Clients and tools of the MCP servers defined in projects, for project agents |
 | `geenii/cli/mcp_cli.py` | The `geenii mcp` command group |
 | `geenii/server/mcp_routes.py` | The `/mcp` HTTP routes |
 | `geenii-ui/src/app/mcp-servers/` | React providers and components for the MCP view |
@@ -209,6 +210,28 @@ Exceptions are not re-raised. They become
 For tool-use logging, HITL and filtering, MCP tools go through the same
 machinery as every other tool (see [tools.md](tools.md)).
 
+### MCP servers of projects
+
+[Project agents](agents.md#project-agents) also use the servers in their
+project's `.geenii/mcp.json` (`geenii/project_mcp.py`). These are kept apart
+from the global config: two projects can use the same server name, and their
+tools are never added to the server's `tool_registry`, the `/mcp` routes or the
+CLI.
+
+- **Config:** `projects.mcp_server_configs(project)`. `${VAR}` is expanded with
+  the `env` of `~/.geenii/mcp.json` and of the project's file (which wins).
+  Stdio servers run in the project directory (a relative `cwd` is relative to
+  it), with `keep_alive: false` unless it is set, so that closing the client
+  stops the process. Invalid servers, and names with other characters than
+  letters, digits, `-` and `_`, are skipped with a warning.
+- **Discovery:** `register_tools()` uses its own `McpToolLoader`, keyed by the
+  project, name and config, so a changed config is discovered again. The tools
+  (`ProjectMcpTool`, named `mcp__<server>__<tool>`) are not cached on disk.
+- **Clients:** `get_client()` reads the config for every tool call. It replaces
+  the client if the config changed, and refuses if the project is no longer
+  trusted. Untrusting or removing a project through the API closes its clients;
+  all are closed when the server shuts down.
+
 ## CLI
 
 ```bash
@@ -343,7 +366,7 @@ McpServersSettingsView
 ## Tests
 
 ```bash
-uv run pytest tests/geenii/test_mcp_config.py tests/geenii/test_mcp_loader.py tests/geenii/test_mcp_routes.py
+uv run pytest tests/geenii/test_mcp_config.py tests/geenii/test_mcp_loader.py tests/geenii/test_mcp_routes.py tests/geenii/test_init_agent_for_project.py
 ```
 
 | File | Covers |
@@ -351,13 +374,14 @@ uv run pytest tests/geenii/test_mcp_config.py tests/geenii/test_mcp_loader.py te
 | `tests/geenii/test_mcp_config.py` | `${VAR}` expansion (which fields, unknown names, non-string values), merging the root and project files, compiled configs being copies, and the root-file write helpers (create, keep other keys, reload, drop cached clients, delete) |
 | `tests/geenii/test_mcp_loader.py` | `McpToolLoader` with a fake discovery: one discovery per server, attached registries, retries and the cooldown, timeouts, reload and forget, the server's tool registry not waiting at startup, the status and reload routes, and concurrent SQLite cache writes |
 | `tests/geenii/test_mcp_routes.py` | The `/mcp/servers` CRUD routes: masking, create validation and name clashes, keeping masked values on update, `404` / `409` for unknown and project-only servers, delete |
+| `tests/geenii/test_init_agent_for_project.py` | Skills and MCP servers of project agents: lookup order, the default agent, config, shared discovery, and a real stdio server |
 
-All three use the `mcp_dirs` fixture in `tests/geenii/conftest.py`. It points the
+All of them use the `mcp_dirs` fixture in `tests/geenii/conftest.py`. It points the
 root and project `mcp.json` at temp dirs and empties the config and client
 caches, so the real `~/.geenii/mcp.json` is never read or written. The route
 tests use `TestClient(app)` without `with`, so the app's lifespan, which
-connects to every configured server to discover its tools, doesn't run. No
-test connects to an MCP server.
+connects to every configured server to discover its tools, doesn't run. Only
+`test_init_agent_for_project.py` connects to an MCP server, a local stdio one.
 
 ## Known issues
 

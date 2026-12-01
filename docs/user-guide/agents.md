@@ -26,6 +26,20 @@ scope `project`. A `project` agent's `working_dir` is set to its project
 directory (the directory containing `.geenii/agents`), overriding a value in
 the frontmatter.
 
+Each trusted project also has a default agent, `project-<project id>`, that
+works in the project directory with the tools `read`, `write` and `bash` (only
+`read` if the project is readonly). It needs no file; an agent file with its
+name replaces it, and then decides about tools and `working_dir` itself. It
+has all skills (`.geenii/skills`) and MCP servers (`.geenii/mcp.json`) of the
+project, and may call all tools of these servers; in a readonly project it
+has no MCP servers.
+
+In the chat server, other project agents can list the skills and MCP servers of
+their project in `skills` and `mcp_servers`; these win over global ones with the
+same name.
+
+Default agents are available in the HTTP server (and the web chat) only.
+
 If two directories define the same agent name, which one wins is currently not
 defined (the directories are iterated as a set).
 

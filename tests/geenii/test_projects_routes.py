@@ -80,6 +80,7 @@ def test_project_details(client, dirs, name, trusted, exists):
         "readonly": False,
         "exists": exists,
         # null: not read
+        "default_agent": f"project-{project_id}" if trusted and exists else None,
         "agents": [] if trusted and exists else None,
         "skills": [] if trusted and exists else None,
         "mcp_servers": [] if trusted and exists else None,
@@ -616,6 +617,25 @@ def test_trust_change_reloads_agents(settings_api, monkeypatch):
     assert registry.get_config("project-agent") is None
 
 
+def test_default_agent_follows_the_settings(settings_api, agent_registry):
+    path = os.path.realpath(settings_api.tmp_path / "project")
+    name = projects.Project(path=path, trusted=True).default_agent
+
+    def tools():
+        response = TestClient(app).get(f"/api/v1/agents/{name}")
+        return response.json()["tools"] if response.status_code == 200 else None
+
+    assert tools() is None
+    settings_api("PATCH", {"trusted": True})
+    assert tools() == ["read", "write", "bash"]
+    settings_api("PATCH", {"readonly": True})
+    assert tools() == ["read"]
+    settings_api("PATCH", {"readonly": False})
+    assert tools() == ["read", "write", "bash"]
+    settings_api("PATCH", {"trusted": False})
+    assert tools() is None
+
+
 # ---------- add and remove ----------
 
 
@@ -768,5 +788,7 @@ def test_add_and_remove_reload_agents(settings_api, agent_registry):
 
     project_id = _add(new, trusted=True).json()["id"]
     assert agent_registry.get_config("new-agent") is not None
+    assert agent_registry.get_config(f"project-{project_id}").working_dir == os.path.realpath(new)
     _remove(project_id)
     assert agent_registry.get_config("new-agent") is None
+    assert agent_registry.get_config(f"project-{project_id}") is None

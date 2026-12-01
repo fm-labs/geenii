@@ -73,13 +73,19 @@ def read_mcp_server_tools(server_name) -> list[dict]:
     server_conf = get_mcp_config_for_server(server_name, compile=True)
     if server_conf is None:
         raise ValueError(f"MCP server '{server_name}' is not configured")
-    mcp_client = McpClient(server_name, server_conf)
+    return list_mcp_client_tools(McpClient(server_name, server_conf))
+
+
+def list_mcp_client_tools(mcp_client: McpClient) -> list[dict]:
+    """List the tools of a (short-lived) MCP client's server, and close the client."""
     try:
         try:
             return mcp_client.list_tools()
         except Exception as e:
             # try again after a short delay in case the server is still starting up
-            logger.warning(f"Error listing tools from MCP server {server_name}: {e}. Retrying in 1 seconds...")
+            logger.warning(
+                f"Error listing tools from MCP server {mcp_client.server_name}: {e}. Retrying in 1 seconds..."
+            )
             time.sleep(1)
             return mcp_client.list_tools()
     finally:
