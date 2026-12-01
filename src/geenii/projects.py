@@ -99,10 +99,12 @@ class Entry:
 
 @dataclass(frozen=True)
 class ProjectAgent:
-    """An agent defined in the project. If its spec file is invalid, `name` is the file name and `error` is set."""
+    """The default agent of the project, or an agent defined in it. If its spec file is invalid, `name` is the file
+    name and `error` is set."""
 
     name: str
-    path: str  # of the spec file, relative to the project directory
+    path: str | None  # of the spec file, relative to the project directory; None if it isn't defined in the project
+    default: bool = False  # whether it is the default agent, or the agent file that replaces it
     label: str | None = None
     description: str | None = None
     model: str | None = None
@@ -348,28 +350,39 @@ def get_agent_project(spec: AgentSpec) -> Project | None:
     return None
 
 
-def list_agents(project: Project) -> list[ProjectAgent]:
-    """The agents defined in the project (`.geenii/agents/*.md`), sorted by name; invalid ones have an `error`."""
+def _project_agent(project: Project, spec: AgentSpec, path: str | None) -> ProjectAgent:
+    return ProjectAgent(
+        name=spec.name,
+        path=path,
+        default=spec.name == project.default_agent,
+        label=spec.label,
+        description=spec.description,
+        model=spec.model,
+        tools=spec.tools or [],
+        skills=spec.skills or [],
+        mcp_servers=spec.mcp_servers or [],
+    )
+
+
+def list_agents(project: Project, default_spec: AgentSpec | None = None) -> list[ProjectAgent]:
+    """The default agent (if the project has one), followed by the agents defined in the project
+    (`.geenii/agents/*.md`), sorted by name; invalid ones have an `error`. `default_spec` is the spec of an agent file
+    outside of the project that replaces the default agent; a file in the project takes precedence."""
     agents = []
     for entry in _list_optional_dir(project, AGENTS_DIR):
         if entry.type != "file" or not entry.name.endswith(".md"):
             continue
         try:
             spec = AgentSpec.from_md_file(str(resolve_path(project, entry.path)))
-            agent = ProjectAgent(
-                name=spec.name,
-                path=entry.path,
-                label=spec.label,
-                description=spec.description,
-                model=spec.model,
-                tools=spec.tools or [],
-                skills=spec.skills or [],
-                mcp_servers=spec.mcp_servers or [],
-            )
+            agent = _project_agent(project, spec, entry.path)
         except Exception as e:
             agent = ProjectAgent(name=entry.name.removesuffix(".md"), path=entry.path, error=str(e))
         agents.append(agent)
-    return sorted(agents, key=lambda a: (a.name, a.path))
+    if not any(a.default for a in agents):
+        spec = default_spec or default_agent_spec(project)
+        if spec is not None:
+            agents.append(_project_agent(project, spec, None))
+    return sorted(agents, key=lambda a: (not a.default, a.name, a.path or ""))
 
 
 def _read_skills(project: Project) -> Iterator[tuple[Entry, SkillSpec | Exception]]:

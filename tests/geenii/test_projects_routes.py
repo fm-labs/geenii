@@ -72,7 +72,13 @@ def test_project_details(client, dirs, name, trusted, exists):
     project_id = next(p["id"] for p in client.get("/api/v1/projects/").json() if p["name"] == name)
     response = client.get(f"/api/v1/projects/{project_id}")
     assert response.status_code == 200
-    assert response.json() == {
+    body = response.json()
+    if trusted and exists:
+        assert [a["name"] for a in body["agents"]] == [f"project-{project_id}"]
+    else:
+        assert body["agents"] is None
+    del body["agents"]
+    assert body == {
         "id": project_id,
         "name": name,
         "path": os.path.realpath(dirs[name]),
@@ -81,7 +87,6 @@ def test_project_details(client, dirs, name, trusted, exists):
         "exists": exists,
         # null: not read
         "default_agent": f"project-{project_id}" if trusted and exists else None,
-        "agents": [] if trusted and exists else None,
         "skills": [] if trusted and exists else None,
         "mcp_servers": [] if trusted and exists else None,
         "git": None,
@@ -121,7 +126,8 @@ def test_details_agents(details, dirs):
             "agents/sub/c.md": "---\nname: c\n---\n",
         },
     )
-    agents = details()["agents"]
+    default, *agents = details()["agents"]
+    assert default["default"] is True
     assert [(a["name"], a["path"], a["error"] is None) for a in agents] == [
         ("alpha", ".geenii/agents/z.md", True),
         ("beta", ".geenii/agents/beta.md", True),
@@ -131,6 +137,7 @@ def test_details_agents(details, dirs):
     assert agents[0] == {
         "name": "alpha",
         "path": ".geenii/agents/z.md",
+        "default": False,
         "label": "Alpha",
         "description": "First",
         "model": "fake:test",
@@ -139,6 +146,47 @@ def test_details_agents(details, dirs):
         "mcp_servers": [],
         "error": None,
     }
+
+
+def test_details_default_agent(details, dirs):
+    _define(
+        dirs["trusted"],
+        {
+            "agents/a.md": "---\nname: a\n---\n",
+            "skills/news/SKILL.md": "---\nname: news\ndescription: Get news\n---\nBody",
+            "mcp.json": '{"mcpServers": {"local": {"command": "x"}}}',
+        },
+    )
+    body = details()
+    agents = body["agents"]
+    assert [(a["name"], a["default"]) for a in agents] == [(body["default_agent"], True), ("a", False)]
+    default = agents[0]
+    assert (default["path"], default["label"], default["error"]) == (None, "trusted", None)
+    assert (default["tools"], default["skills"]) == (["read", "write", "bash"], ["news"])
+    assert default["mcp_servers"] == ["local"]
+
+
+def test_details_default_agent_replaced_in_the_project(details, dirs):
+    name = details()["default_agent"]
+    # an invalid file doesn't replace it
+    _define(dirs["trusted"], {f"agents/{name}.md": "no frontmatter"})
+    assert [(a["default"], a["error"] is None) for a in details()["agents"]] == [(True, True), (False, False)]
+    _define(dirs["trusted"], {f"agents/{name}.md": f"---\nname: {name}\nlabel: Mine\n---\n"})
+    assert [(a["default"], a["label"], a["path"]) for a in details()["agents"]] == [
+        (True, "Mine", f".geenii/agents/{name}.md")
+    ]
+
+
+def test_details_default_agent_replaced_by_a_user_agent(details, dirs, monkeypatch):
+    name = details()["default_agent"]
+    path = dirs["outside"] / "default.md"
+    path.write_text(f"---\nname: {name}\nlabel: Mine\n---\n")
+    registry = AgentRegistry()
+    registry.load_from_directory(str(dirs["outside"]), scope="user")
+    monkeypatch.setattr(app.state, "agent_registry", registry, raising=False)
+    assert [(a["name"], a["default"], a["label"], a["path"]) for a in details()["agents"]] == [
+        (name, True, "Mine", None)
+    ]
 
 
 def test_details_skills(details, dirs):
@@ -262,7 +310,7 @@ def test_details_do_not_follow_symlinks_out_of_the_project(details, dirs):
     os.symlink(outside / "SKILL.md", root / ".geenii" / "skills" / "file" / "SKILL.md")
 
     body = details()
-    assert body["agents"] == []
+    assert [a["name"] for a in body["agents"]] == [body["default_agent"]]
     assert [(s["name"], s["description"]) for s in body["skills"]] == [("file", None)]
     assert "outside" in body["skills"][0]["error"]
 
@@ -271,7 +319,8 @@ def test_details_with_geenii_dir_out_of_the_project(details, dirs):
     _define(dirs["outside"], {"agents/a.md": "---\nname: evil\n---\n"})
     os.symlink(dirs["outside"] / ".geenii", dirs["trusted"] / ".geenii")
     body = details()
-    assert (body["agents"], body["skills"]) == ([], [])
+    assert [a["name"] for a in body["agents"]] == [body["default_agent"]]
+    assert body["skills"] == []
 
 
 def test_unknown_project_is_404(client):

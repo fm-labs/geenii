@@ -132,6 +132,8 @@ the project's name and path. Its tools are `read`, `write` and `bash`; only
 `read` if the project is readonly. Its `skills` and `mcp_servers` are those of
 the project (see [above](#project-agents)). It has no spec file, so
 `PUT /agents/{name}` saves a replacement in the user agent directory.
+`GET /projects/{id}` lists it (or its replacement) as the first of the `agents`,
+with `default: true`.
 
 Like all agents of other projects, default agents are only in registries built
 with `projects=True` (the HTTP server's), so `geenii agent -n`, workers, agent

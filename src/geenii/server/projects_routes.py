@@ -4,6 +4,7 @@ import logging
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Annotated, Literal
 
 import pydantic
@@ -13,6 +14,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from geenii import config, project_mcp, projects
+from geenii.agent.registry import AgentSpec
 from geenii.datamodels import Problem
 from geenii.g import init_global_agent_registry
 from geenii.projects import Project
@@ -123,12 +125,21 @@ def _project_info(project: Project) -> ProjectInfo:
     )
 
 
-def _project_details(project: Project) -> ProjectDetails:
+def _replaced_default_agent(request: Request, project: Project) -> AgentSpec | None:
+    """The spec of the agent file outside of the project that replaces its default agent, if there is one."""
+    agent_registry = getattr(request.app.state, "agent_registry", None)
+    spec = agent_registry.get_config(project.default_agent) if agent_registry is not None else None
+    if spec is None or spec.file_path is None or Path(spec.file_path).resolve().is_relative_to(project.path):
+        return None
+    return spec
+
+
+def _project_details(request: Request, project: Project) -> ProjectDetails:
     # Metadata read from the project directory must consider that the project may be untrusted, or not exist
     details = ProjectDetails(**_project_info(project).model_dump())
     if project.trusted and project.exists:
         details.default_agent = project.default_agent
-        details.agents = projects.list_agents(project)
+        details.agents = projects.list_agents(project, _replaced_default_agent(request, project))
         details.skills = projects.list_skills(project)
         details.mcp_servers = projects.list_mcp_servers(project)
         details.git = get_git_info(project.path)
@@ -255,10 +266,10 @@ def remove_project(project: Annotated[Project, Depends(dep_project)], request: R
 
 
 @router.get("/{project_id}", responses={404: {"model": Problem, "description": "Project not found"}})
-def get_project(project: Annotated[Project, Depends(dep_project)]) -> ProjectDetails:
+def get_project(request: Request, project: Annotated[Project, Depends(dep_project)]) -> ProjectDetails:
     """The details of one project. For untrusted projects, or if the directory doesn't exist, metadata from the
     project directory is null."""
-    return _project_details(project)
+    return _project_details(request, project)
 
 
 @router.get("/{project_id}/settings", responses={404: {"model": Problem, "description": "Project not found"}})
