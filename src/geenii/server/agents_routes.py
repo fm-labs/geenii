@@ -14,7 +14,7 @@ from starlette.requests import Request
 from geenii.agent.env import AgentEnvStore, validate_env_key
 from geenii.agent.registry import AgentRegistry, AgentSpec
 from geenii.agents import Agent
-from geenii.config import agent_paths
+from geenii.config import agent_paths, is_in_readonly_project
 from geenii.datamodels import AgentCommand, Problem
 from geenii.g import init_global_agent_registry
 from geenii.skills import SkillRegistry
@@ -132,6 +132,8 @@ def _write_spec_file(
     agent_registry: AgentRegistry,
 ) -> AgentSpec:
     """Writes the file atomically, then loads it into the registry like load_from_directory() would."""
+    if scope == "project" and is_in_readonly_project(str(path)):
+        raise HTTPException(status_code=403, detail=f"The file '{path}' is in a readonly project.")
     content = _render_spec_file(spec, instructions)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -154,6 +156,7 @@ def _write_spec_file(
     status_code=201,
     responses={
         400: {"model": Problem, "description": "Invalid agent name"},
+        403: {"model": Problem, "description": "Project is readonly"},
         409: {"model": Problem, "description": "Agent or spec file already exists"},
     },
 )
@@ -182,6 +185,7 @@ def create_agent(
     "/{name}",
     responses={
         400: {"model": Problem, "description": "Spec name does not match"},
+        403: {"model": Problem, "description": "Project is readonly"},
         404: {"model": Problem, "description": "Agent not found"},
         409: {
             "model": Problem,

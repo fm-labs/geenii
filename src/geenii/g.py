@@ -49,6 +49,9 @@ def get_bot(botname: str) -> BotInterface:
 
 def init_global_agent_registry(registry: AgentRegistry | None = None, projects: bool = False) -> AgentRegistry:
     registry = registry or AgentRegistry()
+    # when reloading, forget the project agents: their file may be gone, or their project no longer trusted
+    for name in [name for name, spec in registry._specs.items() if spec.scope == "project"]:
+        del registry._specs[name]
     # default
     registry._specs.update(
         {
@@ -84,9 +87,9 @@ def init_global_agent_registry(registry: AgentRegistry | None = None, projects: 
     # agents added by plugins; agent md files with the same name take precedence
     registry._specs.update(plugin_agents())
 
-    # also load from all registered projects
+    # also load from all registered projects that are trusted
     if projects:
-        for project_dir in project_paths():
+        for project_dir in project_paths(trusted_only=True):
             logger.info(f"Loading project '{project_dir}'")
             registry.load_from_directory(os.path.join(project_dir, ".geenii", "agents"), scope="project")
 

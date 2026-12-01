@@ -10,6 +10,9 @@ from geenii.mcp_client import McpClient
 
 logger = logging.getLogger(__name__)
 
+# replaces secret values (of `env` and `headers`) when a server config is shown
+MASKED_VALUE = "********"
+
 config = None
 _client_cache: dict[str, "McpClient"] = {}
 
@@ -39,6 +42,13 @@ def get_mcp_config_for_server(server_name: str, compile: bool = False) -> dict |
     if compile:
         server_conf = _expand_env_vars_in_server_config(copy.deepcopy(server_conf), dict(**_config.get("env", {})))
     return server_conf
+
+
+def get_mcp_server_type(server_config: dict) -> str | None:
+    """The transport of a server config; guessed from `command` / `url` if there is no `type`."""
+    return server_config.get("type") or (
+        "stdio" if server_config.get("command") else "http" if server_config.get("url") else None
+    )
 
 
 def get_mcp_client_for_server(server_name: str) -> "McpClient":

@@ -3,6 +3,7 @@ from typing import ClassVar
 import pytest
 from fastapi.testclient import TestClient
 
+from geenii import config
 from geenii.agent.registry import AgentRegistry, AgentSpec
 from geenii.agents import Agent
 from geenii.server import agents_routes
@@ -188,3 +189,27 @@ def test_update_rename_is_400(write_client):
     client, _ = write_client
     client.post("/api/v1/agents/", json={"spec": SPEC})
     assert client.put("/api/v1/agents/news", json={"spec": {**SPEC, "name": "other"}}).status_code == 400
+
+
+def test_agents_of_a_readonly_project_cannot_be_written(write_client, agent_dirs, monkeypatch):
+    client, _ = write_client
+    body = {"spec": SPEC, "instructions": "old", "scope": "project"}
+    settings = {"projects": {str(agent_dirs["project"]): {"trusted": True, "readonly": True}}}
+    monkeypatch.setattr(config, "read_user_settings", lambda: settings)
+
+    assert client.post("/api/v1/agents/", json=body).status_code == 403
+    assert not agent_dirs["project"].exists()
+
+    settings["projects"][str(agent_dirs["project"])]["readonly"] = False
+    assert client.post("/api/v1/agents/", json=body).status_code == 201
+
+    settings["projects"][str(agent_dirs["project"])]["readonly"] = True
+    assert client.put("/api/v1/agents/news", json={"spec": SPEC, "instructions": "new"}).status_code == 403
+    assert "old" in (agent_dirs["project"] / "news.md").read_text()
+
+
+def test_readonly_only_applies_to_project_agents(write_client, agent_dirs, monkeypatch):
+    client, _ = write_client
+    settings = {"projects": {str(agent_dirs["user"].parent): {"readonly": True}}}
+    monkeypatch.setattr(config, "read_user_settings", lambda: settings)
+    assert client.post("/api/v1/agents/", json={"spec": SPEC}).status_code == 201

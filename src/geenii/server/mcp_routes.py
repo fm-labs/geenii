@@ -7,10 +7,12 @@ from fastapi import APIRouter, HTTPException, Response
 from geenii.config import get_root_mcp_config_path
 from geenii.datamodels import MCPToolCallRequest
 from geenii.mcp_config import (
+    MASKED_VALUE,
     delete_mcp_server_config,
     get_mcp_client_for_server,
     get_mcp_config,
     get_mcp_config_for_server,
+    get_mcp_server_type,
     read_root_mcp_config,
     save_mcp_server_config,
 )
@@ -23,18 +25,16 @@ router = APIRouter(prefix="/mcp", tags=["mcp"])
 
 def _server_summary(name: str, cfg: dict) -> dict:
     """Public view of a server config. Env values are masked, as they commonly hold secrets."""
-    _type = cfg.get("type") or ("stdio" if cfg.get("command") else "http" if cfg.get("url") else None)
     return {
         "name": name,
-        "type": _type,
+        "type": get_mcp_server_type(cfg),
         "url": cfg.get("url"),
         "command": cfg.get("command"),
         "args": cfg.get("args", []),
-        "env": {key: "********" for key in (cfg.get("env") or {})},
+        "env": {key: MASKED_VALUE for key in (cfg.get("env") or {})},
     }
 
 
-MASKED_VALUE = "********"
 SERVER_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
 # keys holding secrets: values are masked when read and kept when sent back masked
 SECRET_KEYS = ("env", "headers")

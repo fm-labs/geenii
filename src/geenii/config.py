@@ -232,9 +232,9 @@ def geenii_home() -> Path:
     return home
 
 
-def project_paths() -> list[str]:
+def project_paths(trusted_only: bool = False) -> list[str]:
     """The configured project directories (resolved, absolute)."""
-    return list(get_projects())
+    return [d for d, conf in get_projects().items() if not trusted_only or conf.get("trusted") is True]
 
 
 def get_project_dir(path: str) -> str | None:
@@ -253,6 +253,75 @@ def is_project_dir(path: str) -> bool:
 def is_project_dir_trusted(path: str) -> bool:
     """Whether the directory is a registered project marked as `"trusted": true`."""
     return get_projects().get(_normalize_dir(path), {}).get("trusted", False) is True
+
+
+class ProjectExistsError(Exception):
+    """The directory is already registered as a project."""
+
+
+def _project_keys(projects: dict, path: str) -> list[str]:
+    """The keys of a project (by its resolved directory) in the `projects` section of the user settings.
+    The keys aren't resolved, so there may be several."""
+    return [d for d in projects if os.path.isabs(d) and realpath(d) == path]
+
+
+def add_project(path: str, values: dict) -> None:
+    """Register a directory (resolved) as a project in the user settings, with VALUES as its settings.
+    Raises ProjectExistsError if it already is one, and the errors of update_user_settings()."""
+
+    def update(settings: dict) -> None:
+        projects = settings.get("projects") or {}
+        if not isinstance(projects, dict):
+            raise ValueError("'projects' is not an object")  # noqa: TRY004 - invalid file content
+        if _project_keys(projects, path):
+            raise ProjectExistsError(path)
+        settings["projects"] = {**projects, path: values}
+
+    update_user_settings(update)
+
+
+def remove_project(path: str) -> None:
+    """Remove a project (by its resolved directory) from the user settings; its directory is not touched.
+    Raises KeyError if it isn't registered, and the errors of update_user_settings()."""
+
+    def update(settings: dict) -> None:
+        projects = settings.get("projects") or {}
+        keys = _project_keys(projects, path)
+        if not keys:
+            raise KeyError(path)
+        for d in keys:
+            del projects[d]
+
+    update_user_settings(update)
+
+
+def update_project_settings(path: str, values: dict) -> None:
+    """Set VALUES in the user settings of a registered project (by its resolved directory), keeping its other
+    settings. Raises KeyError if the project isn't registered, and the errors of update_user_settings()."""
+
+    def update(settings: dict) -> None:
+        projects = settings.get("projects") or {}
+        keys = _project_keys(projects, path)
+        if not keys:
+            raise KeyError(path)
+        for d in keys:
+            projects[d] = {**(projects[d] or {}), **values}
+
+    update_user_settings(update)
+
+
+def is_project_conf_readonly(conf: dict) -> bool:
+    """Whether a project's settings have `"readonly": true`. As it protects the project, any other value than
+    false (or null) counts too."""
+    return conf.get("readonly") not in (None, False)
+
+
+def is_in_readonly_project(path: str) -> bool:
+    """Whether the path is (in) a readonly project. With nested projects the innermost one decides."""
+    target = Path(_normalize_dir(path))
+    projects = get_projects()
+    project = max((d for d in projects if target.is_relative_to(d)), key=len, default=None)
+    return project is not None and is_project_conf_readonly(projects[project])
 
 
 def makedirs_safe(path: str):

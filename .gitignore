@@ -19,4 +19,7 @@ __pycache__/
 .DS_Store
 src/*.egg-info/
 src/x*.py
+x*.py
+x*.sh
+*.command
 SUMMARY.md
