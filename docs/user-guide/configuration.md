@@ -123,7 +123,7 @@ definition file; the CLI can override it per-run with `--model`.
       "http://tauri.localhost",
       "http://localhost:1430"
     ],
-    "allow_origin_regex": "^(geenii://[A-Za-z0-9.-]+|http://geenii\\.localhost)$",
+    "allow_origin_regex": "^(geenii://[A-Za-z0-9.-]+|http://geenii\\.localhost|http://localhost(:[0-9]+)?)$",
     "allow_methods": ["*"],
     "allow_headers": ["*"],
     "allow_credentials": false
@@ -157,8 +157,9 @@ definition file; the CLI can override it per-run with `--model`.
   (`tauri://localhost` on macOS and Linux, `http://tauri.localhost` on Windows)
   and the desktop app's Vite dev server (`http://localhost:1430`). The default
   `allow_origin_regex` allows the desktop app's sites served by its `geenii:`
-  scheme (`geenii://localhost`, `http://geenii.localhost` on Windows); set it to
-  `null` to turn that off. Setting `allow_origins` or `allow_origin_regex`
+  scheme (`geenii://localhost`, `http://geenii.localhost` on Windows) and
+  `http://localhost` on any port (`http://localhost:*`); set it to `null` to turn
+  that off. Setting `allow_origins` or `allow_origin_regex`
   replaces the default, so keep the entries you still need.
   Any other browser client served from another origin must be added here.
 - `theme`, `notifications`, `language`, `environment` are reserved for the

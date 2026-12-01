@@ -130,8 +130,9 @@ DEFAULT_CORS_SETTINGS: dict = {
         "http://localhost:1430",  # desktop app dev server (vite, see geenii-ui/src-tauri/tauri.conf.json)
     ],
     # desktop app sites served by its geenii: scheme (geenii://localhost/<siteId>/..., see geenii-ui/src-tauri/src/lib.rs);
-    # on Windows custom schemes are served as http://<scheme>.localhost
-    "allow_origin_regex": r"^(geenii://[A-Za-z0-9.-]+|http://geenii\.localhost)$",
+    # on Windows custom schemes are served as http://<scheme>.localhost;
+    # plus http://localhost on any port (local dev servers and other local browser clients)
+    "allow_origin_regex": r"^(geenii://[A-Za-z0-9.-]+|http://geenii\.localhost|http://localhost(:[0-9]+)?)$",
     "allow_methods": ["*"],
     "allow_headers": ["*"],
     "allow_credentials": False,
