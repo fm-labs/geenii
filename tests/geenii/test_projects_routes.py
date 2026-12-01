@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from geenii import config, g, projects
 from geenii.agent.registry import AgentRegistry
+from geenii.project_integrations import KNOWN_INTEGRATIONS
 from geenii.server.server import app
 
 BINARY = b"\x89PNG\xff\x00"
@@ -89,6 +90,7 @@ def test_project_details(client, dirs, name, trusted, exists):
         "default_agent": f"project-{project_id}" if trusted and exists else None,
         "skills": [] if trusted and exists else None,
         "mcp_servers": [] if trusted and exists else None,
+        "integrations": [] if trusted and exists else None,
         "git": None,
     }
 
@@ -219,6 +221,76 @@ def test_details_of_untrusted_project_are_not_read(details, dirs):
     )
     body = details("untrusted")
     assert (body["agents"], body["skills"], body["mcp_servers"]) == (None, None, None)
+
+
+def test_details_integrations(details, dirs):
+    for name in ("trusted", "untrusted"):
+        for d in (".vscode", ".claude", "App.xcodeproj", "sub/.codex"):
+            (dirs[name] / d).mkdir(parents=True)
+        for f in ("CLAUDE.md", "app.iml", ".idea", "readme.md"):  # .idea: not a directory
+            (dirs[name] / f).write_text("")
+    assert details()["integrations"] == [
+        {
+            "id": "claude-code",
+            "name": "Claude Code",
+            "kind": "ai",
+            "entries": [{"path": ".claude", "type": "dir"}, {"path": "CLAUDE.md", "type": "file"}],
+        },
+        {"id": "vscode", "name": "VS Code", "kind": "editor", "entries": [{"path": ".vscode", "type": "dir"}]},
+        {
+            "id": "jetbrains",
+            "name": "JetBrains IDE",
+            "kind": "editor",
+            "entries": [{"path": "app.iml", "type": "file"}],
+        },
+        {"id": "xcode", "name": "Xcode", "kind": "editor", "entries": [{"path": "App.xcodeproj", "type": "dir"}]},
+    ]
+    assert details("untrusted")["integrations"] is None
+
+
+def test_details_integrations_symlinks(details, dirs):
+    root = dirs["trusted"]
+    (root / "settings").mkdir()
+    os.symlink(root / "settings", root / ".vscode")
+    os.symlink(dirs["outside"], root / ".claude")  # out of the project
+    os.symlink(root / "nope", root / "AGENTS.md")  # broken
+    assert [i["id"] for i in details()["integrations"]] == ["vscode"]
+
+
+@pytest.mark.parametrize(
+    "file,ids",
+    [
+        ("package.json", ["node"]),
+        ("tsconfig.json", ["typescript"]),
+        ("pyproject.toml", ["python"]),
+        ("go.mod", ["go"]),
+        ("Cargo.toml", ["rust"]),
+        ("composer.json", ["php"]),
+        ("Gemfile", ["ruby"]),
+        ("build.gradle.kts", ["java"]),
+        ("App.csproj", ["dotnet"]),
+        ("CMakeLists.txt", ["c-cpp"]),
+        ("Makefile", []),
+    ],
+)
+def test_details_integrations_languages(details, dirs, file, ids):
+    (dirs["trusted"] / file).write_text("")
+    integrations = details()["integrations"]
+    assert [i["id"] for i in integrations] == ids
+    assert all(i["entries"] == [{"path": file, "type": "file"}] for i in integrations)
+    assert all(i["kind"] == "lang" for i in integrations)
+
+
+def test_details_integrations_language_directories(details, dirs):
+    (dirs["trusted"] / "go.mod").mkdir()  # not a file
+    (dirs["trusted"] / "sub").mkdir()
+    (dirs["trusted"] / "sub/package.json").write_text("")
+    assert details()["integrations"] == []
+
+
+def test_known_integrations_are_unique():
+    ids = [k.id for k in KNOWN_INTEGRATIONS]
+    assert len(ids) == len(set(ids))
 
 
 def test_details_git(details, dirs):

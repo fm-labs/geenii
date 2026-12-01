@@ -13,7 +13,7 @@ from pydantic import BaseModel
 from starlette.requests import Request
 from starlette.responses import Response
 
-from geenii import config, project_mcp, projects
+from geenii import config, project_integrations, project_mcp, projects
 from geenii.agent.registry import AgentSpec
 from geenii.datamodels import Problem
 from geenii.g import init_global_agent_registry
@@ -45,6 +45,7 @@ class ProjectDetails(ProjectInfo):
     agents: list[projects.ProjectAgent] | None = None
     skills: list[projects.ProjectSkill] | None = None
     mcp_servers: list[projects.ProjectMcpServer] | None = None
+    integrations: list[project_integrations.ProjectIntegration] | None = None
     git: GitInfo | None = None  # also None if the project directory isn't the root of a git repository or worktree
 
 
@@ -142,6 +143,7 @@ def _project_details(request: Request, project: Project) -> ProjectDetails:
         details.agents = projects.list_agents(project, _replaced_default_agent(request, project))
         details.skills = projects.list_skills(project)
         details.mcp_servers = projects.list_mcp_servers(project)
+        details.integrations = project_integrations.list_integrations(project)
         details.git = get_git_info(project.path)
     return details
 
