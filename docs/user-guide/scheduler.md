@@ -160,7 +160,9 @@ timeout, but the function keeps running in its thread.
 
 ## Process supervisor
 
-`geenii/supervisor.py` is a related but separate building block: a
-desired-state asyncio process supervisor (start/stop/restart with exponential
-backoff, per-process ring-buffer log bus with live subscription). It is a
-library used by the server repository and has no CLI in this repo.
+`geenii/supervisor.py` is a related but separate building block: it keeps
+long-running processes up (restart with exponential backoff, per-process
+output buffer). Like the scheduler, it runs inside the geenii daemon. Its
+services are declared in `~/.geenii/services.json` and managed with
+`geenii supervisor`; see the
+[supervisor CLI reference](../cli-reference/supervisor.md).

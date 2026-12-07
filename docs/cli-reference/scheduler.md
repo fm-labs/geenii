@@ -68,6 +68,14 @@ reloads it right away.
 | `NAME` | Task identifier |
 | `CMD` | Command to run (remaining arguments) |
 
+Put `--` before `CMD` when the command has options of its own, such as
+`sh -c '...'`; otherwise geenii reads them as its own options (`-c` would be
+taken as `--config`):
+
+```bash
+geenii scheduler add backup -i 'cron:0 3 * * *' -- sh -c 'tar czf /tmp/b.tgz ~/notes'
+```
+
 #### Options
 
 | Option | Short | Description |
@@ -77,7 +85,7 @@ reloads it right away.
 | `--disabled` | | Add the task in disabled state |
 | `--timeout` | `-t` | Kill the task if it runs longer than this many seconds |
 | `--allow-overlap` | | Start a new run even if the previous run is still in progress |
-| `--config` | | Path to scheduler config JSON file |
+| `--config` | `-c` | Path to scheduler config JSON file |
 
 ### remove
 

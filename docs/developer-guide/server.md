@@ -41,7 +41,11 @@ Interactive API docs are at `http://localhost:33311/docs` (OpenAPI at
 | `supervisor_routes.py` | `/supervisor` — the services config file with live service state, service editing, start/stop/restart and logs |
 | `daemon_helper.py` | Shared helpers for routes that use the geenii daemon (see [Daemon-backed routes](#daemon-backed-routes)) |
 | `apps_routes.py` | `/apps` — GeeApps, through the daemon's `apps.*` methods (see [apps.md](apps.md#http-api)) |
+| `settings_routes.py` | `/settings` — the UI's user settings, kept in `settings.json` |
 | `security.py` | `dep_current_user` (stub, see [Security](#security)) |
+
+`flow_routes.py`, `browser_ext.py` and `ff.py` (experimental browser
+extension endpoints) are in the package but not mounted by `router.py`.
 
 ## Startup
 
@@ -105,6 +109,9 @@ All paths are relative to `/api/v1`.
 | `POST /chats/{id}/cancel` | Cancel the running turn |
 | `/chats/{id}/files…` | 501, not implemented |
 | `/pm/…` | Process manager: `ping`, `processes` (list/start/get/output/wait/kill/delete), `gc` — see [processes.md](processes.md) |
+| `GET /settings/user` | The UI's user settings: an object of namespaces, each an object of values, from the `userSettings` key of `~/.geenii/settings.json`. Namespaces whose value isn't an object are left out |
+| `GET /settings/user/{namespace}` | The values of one namespace; `{}` if none are saved yet. `namespace`: a letter, then up to 63 letters, digits, `_` or `-` (422 otherwise) |
+| `PUT /settings/user/{namespace}` | Body: an object. Replaces the values of the namespace and returns them; other keys of `settings.json` are kept (`config.update_user_settings()`, written atomically). 500 if `settings.json` is malformed or can't be written; it is then not changed |
 | `/apps/…` | GeeApps: list, get, icon, start, stop, restart, logs, reload, add, enabled, autostart — see [apps.md](apps.md#http-api) |
 | `GET /agents/{name}/env` | `AgentEnv {vars, secrets}`: the agent's variables and the **names** of its secrets (the HTTP side of [`geenii agents env`](../cli-reference/agents.md#env)). Changes apply to agent instances created afterwards. 404 unknown agent |
 | `PUT /agents/{name}/env/vars` | Body: an object of strings. Replaces **all** variables of the agent. `AgentEnv`; 400 invalid variable name, 404 unknown agent |

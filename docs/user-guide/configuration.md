@@ -9,7 +9,9 @@ Configuration lives in two `.geenii/` directories, resolved at import time by
 2. `~/.geenii` in your home directory holds user-wide configuration. There is
    no `GEENII_DIR` variable any more; the project config directory is always
    `$GEENII_WORKING_DIR/.geenii`.
-3. Two `.env` files are loaded automatically via python-dotenv:
+3. Three `.env` files are loaded automatically via python-dotenv:
+   - `$GEENII_WORKING_DIR/.geenii/.env.local`, for local per-project
+     settings you don't want to commit
    - `$GEENII_WORKING_DIR/.geenii/.env`, for per-project settings
    - `~/.geenii/.env` in your home directory, for settings shared by all
      projects (e.g. API keys)
@@ -19,15 +21,16 @@ Configuration lives in two `.geenii/` directories, resolved at import time by
 
    1. the shell / process environment (e.g. `OLLAMA_HOST=… geenii …`,
       `docker run -e`, CI secrets)
-   2. the project `.env`
-   3. `~/.geenii/.env`
+   2. the project `.env.local`
+   3. the project `.env`
+   4. `~/.geenii/.env`
 
-   Either file may be missing. To let a `.env` value take effect, `unset` any
+   Any of the files may be missing. To let a `.env` value take effect, `unset` any
    variable of the same name in your shell first.
 
    `GEENII_WORKING_DIR` is resolved *before* the `.env` files are loaded, so
    it has to be set in the shell, not in a `.env`.
-   All other variables below can go in either file.
+   All other variables below can go in any of these files.
 
 ## The `.geenii/` directory
 
@@ -77,6 +80,9 @@ and agent memory.) See
 | `GEENII_MCP_LOAD_CONCURRENCY` | `4` | Number of MCP servers discovered at the same time |
 | `GEENII_MCP_AGENT_WAIT_TIMEOUT` | `90` | Seconds an agent waits in total for its MCP servers that are still loading |
 | `GEENII_MCP_RETRY_COOLDOWN` | `60` | Seconds before an MCP server whose discovery failed is tried again |
+| `GEENII_SOCKET` | `$GEENII_CACHE_DIR/geeniid.sock` | Unix socket of the geenii daemon ([daemon](../cli-reference/daemon.md)); `GEENII_PM_SOCKET` is still read when it isn't set |
+| `GEENII_SERVER_SOCKET` | _(not set)_ | Unix socket for `geenii server start --uds` ([server](../cli-reference/server.md)) |
+| `GEENII_PROC_EVENTS_KEEP_MONTHS` | `12` | Months of `proc-events-*.log` files kept; older ones are removed when the daemon starts (`0` keeps all) |
 | `GEENII_PM_GC_MAX_AGE` | `604800` (7 days) | Default minimum age, in seconds, of finished processes removed by `geenii pm gc` |
 | `GEENII_APPROVE` | `none` | Default tool approval policy of `geenii worker serve`: `none`, `all` or a comma-separated list of tool names |
 | `GEENII_SERVER_HOST`, `GEENII_SERVER_PORT` | `127.0.0.1`, `33311` | Address of the HTTP server (`geenii server`) |
@@ -97,6 +103,8 @@ Values are read once at import time; changing them requires restarting the proce
 | `GEENII_DEFAULT_COMPLETION_MODEL` | `ollama:gemma4:latest` | Text completion: the `default` agent and agents without a `model` |
 | `GEENII_DEFAULT_IMAGE_GENERATION_MODEL` | `openai:dall-e-2` | Image generation |
 | `GEENII_DEFAULT_AUDIO_TRANSCRIPTION_MODEL` | `openai:whisper-1` | Speech to text |
+| `GEENII_DEFAULT_AUDIO_TRANSLATION_MODEL` | `whisper:whisper-1:latest` | Audio translation |
+| `GEENII_DEFAULT_AUDIO_GENERATION_MODEL` | `hf:llama-2:latest` | Text to speech |
 
 Agents set their own completion model with the `model` field in their
 definition file; `geenii agent --model` overrides it for one run. Run
@@ -115,6 +123,7 @@ definition file; `geenii agent --model` overrides it for one run. Run
   "skill_dirs": [],
   "projects": {},
   "allowed_project_roots": [],
+  "plugin_dirs": [],
   "cors": {
     "allow_origins": [
       "http://localhost:33311",
@@ -131,8 +140,15 @@ definition file; `geenii agent --model` overrides it for one run. Run
 ```
 
 - **`skill_dirs`** — extra directories to search for skills, appended to the
-  default skill search paths (see [skills.md](../developer-guide/skills.md)). This is the only
-  key the core library consumes today.
+  default skill search paths (see [skills.md](../developer-guide/skills.md)).
+- **`allowed_dirs`** — extra directories (absolute paths) that the `read` and
+  `write` tools and the `filestore_upload` / `filestore_download` tools may
+  access, besides the agent's working directory and `GEENII_WORKING_DIR`.
+  Not set by default.
+- **`plugin_dirs`** — directories of user plugins: each importable package in
+  them is loaded at runtime and can add agents and tools (see
+  [plugins](../developer-guide/agents.md#plugins)). Plugin code runs with the
+  full privileges of the geenii process.
 - **`projects`** — project directories, keyed by absolute path (symlinks are
   resolved; relative paths and `~` are ignored with a warning), e.g. `{"/path/to/project/dir": {"trusted": true}}`. Checked with
   `config.is_project_dir(path)` and `config.is_project_dir_trusted(path)` (exact
@@ -173,6 +189,10 @@ definition file; `geenii agent --model` overrides it for one run. Run
   that off. Setting `allow_origins` or `allow_origin_regex`
   replaces the default, so keep the entries you still need.
   Any other browser client served from another origin must be added here.
+- **`userSettings`** — settings of the web UI, by namespace:
+  `{"<namespace>": {...}}`. Written by the UI through the server's
+  `/settings/user` routes (see [server.md](../developer-guide/server.md#endpoints));
+  not used by the core library.
 - `theme`, `notifications`, `language`, `environment` are reserved for the
   UI/server. Example configs in the wild may contain additional keys
   (`providers`, `defaultProvider`, `skillRepositories`); these are currently

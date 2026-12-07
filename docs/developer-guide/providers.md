@@ -103,6 +103,23 @@ The fake provider is instantiated via `get_ai_provider("fake")` but is **not**
 in `SUPPORTED_PROVIDERS`, so it does not appear in `enumerate_providers()` or
 `enumerate_models()`.
 
+### `hf`, `kokoro`, `whisper` — unfinished audio providers
+
+Packages for speech and audio providers that are not implemented yet. None
+of them exports `ai_provider_class`, so `get_ai_provider()` fails with a
+`ValueError` for these names, and they are not in `SUPPORTED_PROVIDERS`.
+
+| Provider | Class | Interfaces | State |
+|---|---|---|---|
+| `hf` | `HuggingFaceAIProvider` | `AISpeechGeneratorProvider` | `generate_speech()` raises `NotImplementedError` |
+| `kokoro` | `KokoroProvider` | `AISpeechGeneratorProvider` | Experiment: calls an OpenAI-compatible speech API at `http://localhost:33300/api/v1` with fixed model, voice and input |
+| `whisper` | `WhisperProvider` | `AIAudioTranscriptionProvider`, `AIAudioTranslationProvider` | Methods are empty. `whispercpp_ext.py` has a helper that runs whisper.cpp in Docker (`WHISPERCPP_IMAGE`), not used yet |
+
+The defaults `GEENII_DEFAULT_AUDIO_GENERATION_MODEL` (`hf:llama-2:latest`) and
+`GEENII_DEFAULT_AUDIO_TRANSLATION_MODEL` (`whisper:whisper-1:latest`) point at
+`hf` and `whisper`. No other provider implements speech generation or audio
+translation, so neither works yet.
+
 ## Request/response models
 
 Defined in `geenii/datamodels.py`:

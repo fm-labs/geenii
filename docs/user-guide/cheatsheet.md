@@ -18,6 +18,7 @@ Commands:
   models
   pm          Manage background processes.
   projects    Manage projects.
+  sandbox     Run code in a Docker sandbox and manage sandbox images.
   scheduler   Manage and run the task scheduler (it runs inside the geenii daemon).
   server      Start, stop and inspect the geenii HTTP server (API + web UI).
   skills      Manage skills.

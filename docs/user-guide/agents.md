@@ -38,7 +38,9 @@ In the chat server, other project agents can list the skills and MCP servers of
 their project in `skills` and `mcp_servers`; these win over global ones with the
 same name.
 
-Default agents are available in the HTTP server (and the web chat) only.
+Default agents can only be run in the HTTP server (and the web chat).
+`geenii agents list` shows them, but `geenii agent -n project-…` can't run
+them.
 
 If two directories define the same agent name, which one wins is currently not
 defined (the directories are iterated as a set).
