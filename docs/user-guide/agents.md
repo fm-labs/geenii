@@ -76,7 +76,7 @@ tools:
 | `model_parameters` | dict | Reserved; not currently applied to requests |
 | `scope` | `builtin` \| `global` \| `project` \| `user` | Set from the directory the file was loaded from (see above); a value in the frontmatter is overwritten. The built-in agents are `global` |
 | `working_dir` | str | Directory the agent's tools (`bash`, `python`, `read`, `write`) run in; `read`/`write` may access files inside it. Set automatically for `project` agents (see above). Without it, each agent instance gets a fresh, empty temporary directory that is deleted when the agent goes away |
-| `allowed_dirs` | list[str] | Intended extra allowed directories for `project` agents. Stored and shown, not yet enforced |
+| `allowed_dirs` | list[str] | Reserved; stored and shown, but has no effect |
 | `mcp_servers` | list[str] | Names of MCP servers (from `mcp.json`) whose tools are loaded; servers not listed are not loaded. Their tools (`mcp__<server>__<tool>`) must still be listed in `tools` to be callable |
 
 Built-in agents always exist: `default` (`DEFAULT_COMPLETION_MODEL`; it hands

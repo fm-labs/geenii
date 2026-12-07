@@ -1,4 +1,4 @@
-# Agents — Internals
+# Agents
 
 This document covers the agent runtime, task queue, HITL system, and
 programmatic API. For defining and configuring agents, see the
@@ -24,9 +24,9 @@ Each agent instance has a `cwd` (constructor argument). `init_agent()` passes
 the spec's `working_dir`; `init_agent_by_name(name, cwd=...)` overrides it.
 When no `cwd` is given, the agent creates a temporary directory
 (`geenii_agent_<name>_*`, via `tempfile.TemporaryDirectory`) that is removed
-when the agent object is garbage-collected — so agents without a
+when the agent object is garbage-collected. So agents without a
 `working_dir` (including the built-in `default` agent, and agents started by
-`geenii agent`, the chat server or a [worker](workers.md)) no longer run tools in the
+`geenii agent`, the chat server or a [worker](workers.md)) never run tools in the
 process's cwd. `HandoffTask` passes the current agent's `cwd` to the target
 agent.
 
@@ -40,8 +40,8 @@ becomes `ToolCallResult(text=str(e), structured_content={"error": ...},
 is_error=True)`. The `ToolCallResultContent` sent back to the model carries
 `structured_content` if present, otherwise `text`. `read` and `write` only
 accept paths inside the agent's `cwd`, `GEENII_WORKING_DIR` or the user
-settings' `allowed_dirs`; the spec's `allowed_dirs` and shell commands are not
-checked yet.
+settings' `allowed_dirs`. The spec's `allowed_dirs` and the paths used by
+shell commands are not checked.
 
 The agent runtime is fully synchronous: `process()`, task `execute()` methods,
 tool `invoke()` and HITL controllers are plain (blocking) functions/generators.
@@ -74,10 +74,8 @@ the spec's `class_name` (default `geenii.agents.Agent`), and raises
 `loaded_mcp_servers`) and `skill_registry` are for
 [project agents](#project-agents).
 
-On the first `process()` call, `BaseAgent._initialize()` runs once (lazily, so
-subclasses can finish their own `__init__` first). For `Agent` it only warns
-about `allowed_tools` that are not registered; it no longer loads MCP tools
-itself. Which tools the model may actually call is controlled by
+On the first `process()` call, `Agent` warns about `allowed_tools` that are
+not registered. Which tools the model may actually call is controlled by
 `allowed_tools` (from the spec's `tools` list or the CLI `--tools` override).
 
 ## Agent registry
@@ -172,7 +170,7 @@ load is logged and skipped.
 
 ## The task queue
 
-A message is processed by draining the queue (`_process_queue`), bounded by
+A message is processed by draining the queue, bounded by
 `BaseAgent.MAX_TASKS = 15` tasks per message; when the limit is reached the
 remaining tasks are dropped and an error message is yielded. Tasks are
 `BaseTask` subclasses whose `execute()` is a generator; yielded values are
@@ -189,12 +187,11 @@ remaining tasks still run.
 | Task | Purpose |
 |---|---|
 | `LLMTask` | The main completion. Builds the full system prompt, sends the request (with the last `MAX_MESSAGE_HISTORY = 30` history messages), then drives the tool-call loop: all tool calls in a response are executed via `ToolCallTask`, then the completion is re-generated with the results. This repeats until the model answers without tool calls, bounded by `MAX_TOOL_CALLS = 10` per response and `MAX_RECURSION = 10` re-generations. `max_tokens` is estimated per request as (system prompt + input characters) / 4 + 8192. |
-| `ToolCallTask` | Executes one tool call: emits an approval-request message, asks the HITL controller, invokes the tool (passing skill env vars), and appends the result to history. |
-| `FindBestSkillTask` | Activates one or more skills on `agent.active_skills`. Tries, in order: auto-select (single skill), pre-selection, deterministic trigger matching (keyword-based, no LLM call), and LLM fallback (JSON output, temperature 0.1). Also registers any executable scripts in activated skills' `scripts/` directories as namespaced tools (`{skill}__{script}`). |
+| `ToolCallTask` | Executes one tool call: emits an approval-request message, asks the HITL controller, and invokes the tool with the agent's environment variables. |
+| `FindBestSkillTask` | Activates one or more skills on `agent.active_skills`. Tries, in order: auto-select (single skill), pre-selection, deterministic trigger matching (keyword-based, no LLM call), and LLM fallback (JSON output, temperature 0.1). |
 | `FindBestAgentTask` | LLM call that picks the best agent from the global registry (`get_agent_registry()`), then yields a `HandoffTask`; falls back to a plain `LLMTask` when nothing fits. |
-| `HandoffTask` | Instantiates the target agent (sharing the HITL controller) and forwards the prompt to it, streaming its messages back. History transfer is not implemented yet. |
+| `HandoffTask` | Instantiates the target agent (sharing the HITL controller) and forwards the prompt to it, streaming its messages back. The conversation history is not passed on. |
 | `PlanTask` | Experimental: asks the model for a step-by-step plan (each step optionally tagged with a skill), then enqueues a `FindBestSkillTask` + `LLMTask` pair per step. Not part of the default pipeline. |
-| `ToolFilterTask` | Experimental: LLM-based pre-selection of relevant tools. Not part of the default pipeline. |
 
 ## System prompt assembly
 
@@ -250,10 +247,10 @@ the same name; the route logs a warning for such skills.
 Every agent counts its own model calls: `agent.usage` (a `Usage`, summed with
 `+`) and `agent.model_calls`.
 
-- **How calls are counted:** all agent tasks make their model calls through
-  `_complete()` in `agent/tasks.py`. It tags the call for the usage log and
-  calls `agent.record_usage(response.usage)`. That covers turns, tool
-  follow-ups, skill and agent selection, tool filtering and `/compact`.
+- **How calls are counted:** all built-in agent tasks make their model calls
+  through one helper that tags the call for the usage log and calls
+  `agent.record_usage(response.usage)`. That covers turns, tool follow-ups,
+  skill and agent selection and `/compact`.
 - **What isn't counted:** failed calls raise before they are counted. Info
   commands make no model calls.
 - **Handoffs:** a handoff (`@agent`) adds the sub-agent's totals with
@@ -267,9 +264,9 @@ Every agent counts its own model calls: `agent.usage` (a `Usage`, summed with
   For persistent per-conversation numbers, use `/usage`, which reads the
   usage log ([usage-tracking.md](usage-tracking.md)).
 
-A new task that calls a model should use `_complete(self.agent, request,
-task=…)` rather than calling `generate_chat_completion` directly. Otherwise
-its calls are neither tagged nor counted.
+A task of your own that calls `generate_chat_completion` directly should
+call `agent.record_usage(response.usage)` itself, or its calls aren't
+counted.
 
 ## Human-in-the-loop (HITL)
 
@@ -280,7 +277,7 @@ Every tool call passes through the agent's `HumanInTheLoopController`
 |---|---|
 | `NoHumanInTheLoopController` | Auto-approves everything (the default) |
 | `PolicyHumanInTheLoopController` | Approves from a fixed policy, for unattended runs: `from_policy("none")` denies everything, `"all"` approves everything, `"a,b"` approves only those tools. Used by [workers](workers.md#tool-approval) |
-| `CliHumanInTheLoopController` | Interactive y/n prompt in the terminal (`geenii/cli/cli_runner.py`; currently not enabled by default) |
+| `CliHumanInTheLoopController` | Interactive y/n prompt in the terminal (`geenii/cli/cli_runner.py`; not the default) |
 | `FileTicketHumanInTheLoopController` | Writes a `<call_id>.json` ticket file and waits (up to a timeout) for a `.approved`/`.rejected` file to appear |
 | `HttpPollHumanInTheLoopController` | POSTs the request to an approval endpoint and expects `{"approved": bool}` |
 | `WebHumanInTheLoopController` | Blocks until a web client answers via `respond(call_id, choice)` (`allow`/`approve`/`yes` approve); rejects on `cancel()` or after a timeout. Used by the server's `/chats` API (see [server.md](server.md#agent-chat)) |

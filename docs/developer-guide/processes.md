@@ -6,7 +6,7 @@ Each solves a different problem, and all three run inside one process, the
 
 | Component | Module | Model | Runs as | Used by |
 |---|---|---|---|---|
-| **Supervisor** | `geenii/supervisor.py` | Desired state: keep long-lived processes up and restart them when they exit | Inside the daemon (`supervisor.*` methods) | `geenii supervisor` CLI and `supervisor.*` RPC. The [server](server.md)'s `/api/v1/supervisor/*` routes (used by `data/apps/geenii-supervisor`) are currently disabled |
+| **Supervisor** | `geenii/supervisor.py` | Desired state: keep long-lived processes up and restart them when they exit | Inside the daemon (`supervisor.*` methods) | `geenii supervisor` CLI and `supervisor.*` RPC |
 | **Scheduler** | `geenii/scheduler.py` | Time-based: run a command or Python callable on a cron schedule or once at a set time | Inside the daemon, with tasks from `scheduler.json` | CLI, cron-style agent runs, `scheduler.*` RPC |
 | **Process Manager** | `geenii/pm/` | Fire and forget: start a background job, get an ID back, check its state and output later | Inside the daemon (`pm.*` methods), plus a synchronous client | `ProcessManagerAgent` (the `bg_process_*` tools), `geenii pm` CLI |
 
@@ -128,8 +128,8 @@ manifest fields `name`, `type`, `title`, `description`, `version`, plus
 `failures`, `last_exit`.
 
 `start`, `status`, `output`, `kill`, `list` and `cleanup` without a prefix
-are aliases of the `pm.*` methods, left over from the former standalone
-process manager service.
+are aliases of the `pm.*` methods, kept for compatibility. New clients should
+use the `pm.*` names.
 
 Errors raised by a handler are returned as `"<ExceptionType>: <message>"`.
 The socket has no authentication. Access is controlled only by the socket
@@ -165,18 +165,6 @@ Note that on Python 3.12+ asyncio's `proc.wait()` also waits for the output
 pipes to close. A leftover child that holds the pipes open therefore delays
 `wait()` until it exits. This is one reason to signal the whole group.
 
-**Status:** the module is tested in `tests/geenii/test_proc.py`.
-
-All three components use it, and none of them keeps its own copy of this
-logic:
-
-- **Process Manager:** `spawn`, `shell_argv`, `signal_group`, `terminate`,
-  `add_shutdown_handlers`
-- **Supervisor:** `spawn`, `pump_lines`, `signal_group`, `terminate`
-- **Scheduler:** `spawn`, `pump_lines`, `terminate`, `add_shutdown_handlers`
-
-`terminate_sync` currently has no caller; it's kept for `Popen`-based code.
-
 ---
 
 ## Supervisor
@@ -200,13 +188,6 @@ event loop. They are designed to be called from concurrent FastAPI handlers.
 | `LogEvent` | One log line: `t` (unix time), `name`, `tag` (`stdout` / `stderr` / `supervisor`), `msg`. `as_text()` returns `"[tag] msg"` and `as_json()` returns a compact JSON line |
 | `LogBus` | A ring buffer of `LogEvent`s for each process (400 lines by default) that also fans events out to subscriber queues. Each queue holds at most `SUBSCRIBER_QUEUE_SIZE` (1000) events; when a slow subscriber falls behind, its oldest events are dropped |
 
-Internal state is held in five dicts, all keyed by process name:
-`_configs` (desired state), `_runtime` (live processes), `_watchers`
-(watcher tasks), `_logs` (log buses) and `_backoff` (current restart delay).
-The backoff is kept outside `ProcRuntime` because the runtime entry is removed
-every time the process exits. An `asyncio.Lock` serializes changes to
-configuration and lifecycle.
-
 Tuning constants at module level:
 
 | Constant | Default | Meaning |
@@ -219,44 +200,25 @@ Tuning constants at module level:
 | `SUBSCRIBER_QUEUE_SIZE` | `1000` | Maximum events queued for each log subscriber |
 | `TERMINATE_GRACE_S` | `5.0` (from `proc.TERMINATE_GRACE_S`) | Delay between `SIGTERM` and `SIGKILL` when terminating a process |
 
-### Lifecycle
+### Restart policy
 
-```
-ensure(name, cfg)
-  └─ _configs[name] = cfg; create LogBus; start watcher if none is alive
-       │
-       ▼
-  _watch(name)  ── loops until the stop event is set or the config is removed
-       ├─ not running → _spawn()
-       │     ├─ proc.spawn(cmd, env=cfg.env, cwd, capture_output)   (own process group)
-       │     ├─ _runtime[name] = ProcRuntime(...)
-       │     └─ if capture_output: _pipe() tasks copy stdout/stderr to the LogBus
-       │     (if spawn raises: log it, sleep the current backoff, double it)
-       │
-       └─ running → await proc.wait()
-             ├─ record last_exit, log "exited rc=N"
-             ├─ stopping, config removed, or restart=False → drop runtime, return
-             └─ otherwise: delay = _next_delay(rc, uptime); sleep(delay); respawn
-```
+For each desired process a watcher task spawns it, waits for it to exit and,
+unless it was stopped or has `restart=False`, starts it again after a delay:
 
-`_next_delay()` sets the restart delay:
+- **Clean exit (`rc == 0`)**, or the process stayed up at least
+  `BACKOFF_RESET_AFTER` seconds: the delay resets to `BACKOFF_INITIAL`.
+- **Non-zero exit or spawn error:** the delay doubles each time, up to
+  `BACKOFF_MAX`. A process that keeps crashing therefore waits 0.5s, 1s,
+  2s, … and then 1h between attempts (reached after 13 crashes).
 
-- **Clean exit (`rc == 0`)** or **uptime ≥ `BACKOFF_RESET_AFTER`**: the
-  backoff resets to `BACKOFF_INITIAL`.
-- **Non-zero exit:** the process waits the current backoff, and the stored
-  backoff doubles, up to `BACKOFF_MAX`. A process that keeps crashing
-  therefore waits 0.5s, 1s, 2s, … and then 1h between attempts (reached
-  after 13 crashes).
-
-Crashes and spawn errors in a row are counted in `_failures`. The count resets
-whenever the backoff does (clean exit, or uptime ≥ `BACKOFF_RESET_AFTER`). When
-it reaches the process's `max_failures`, the watcher stops: the process stays
-desired, `status()["desired"][name]["gave_up"]` is set to `{failures, at}`, a
-`gave_up` event is recorded, and the HTTP API shows the state as `failed`.
-`restart_process()` (and `supervisor.start`) resets the count and tries again,
-and so does `ensure()` for a process that was given up on. With the default of
-1000 and a 1h delay cap, a process that never comes up is given up on after
-about 41 days.
+Crashes and spawn errors in a row are counted, and the count resets together
+with the delay. When it reaches the process's `max_failures`, the supervisor
+gives up: the process stays desired, `status()["desired"][name]["gave_up"]`
+is set to `{failures, at}`, a `gave_up` event is recorded, and the HTTP API
+shows the state as `failed`. `restart_process()` (and `supervisor.start`)
+resets the count and tries again, and so does `ensure()` for a process that
+was given up on. With the default of 1000 and a 1h delay cap, a process that
+never comes up is given up on after about 41 days.
 
 Every process is started in its **own process group**
 (`start_new_session=True`), the same way the Scheduler and the Process Manager
@@ -264,8 +226,7 @@ do it. Signals go to the whole group, so processes started by the command are
 stopped too. This covers the members of `sh -c "a | b"`, for example, or
 anything the command put in the background.
 
-Termination (`_terminate_one`) cancels the log pipe tasks and calls
-`proc.terminate()`. That sends `SIGTERM` to the group, waits up to
+Termination sends `SIGTERM` to the group, waits up to
 `TERMINATE_GRACE_S` for the process to exit, then sends `SIGKILL` to the
 group.
 
@@ -297,9 +258,8 @@ services that the daemon starts at startup.
 | `read_services(path)` | Parses the file into `ProcConfig`s. Expands `$VAR` in `cmd`/`cwd` and `~` in `cwd`. Invalid entries, disabled services and duplicate names are logged and skipped. A missing file or bad JSON raises |
 | `await apply_services(configs)` | Makes the file-declared services match `configs` and returns `{"started", "stopped", "restarted"}` |
 
-`apply_services()` keeps a snapshot (`_configured`) of the services it applied
-last. It compares the file against that snapshot, not against the live
-configuration:
+`apply_services()` remembers the services it applied last and compares the
+file against that, not against the live configuration:
 
 - **started:** services that are new in the file, and file services that are
   currently not desired (for example stopped with `stop_process()`)
@@ -339,7 +299,7 @@ written to the Python logger at `INFO` level as `[name][tag] msg`.
 set time (`at:ISO_DATETIME`). Task definitions come from a JSON file (by
 default `~/.geenii/scheduler.json`) or are added programmatically. Config
 format and usage are covered in the [user guide](../user-guide/scheduler.md);
-this section covers the internals.
+this section covers the Python API and how tasks are run.
 
 ### Components
 
@@ -368,7 +328,7 @@ daemon, `ProcessHost` passes its own `ProcessManager` to the scheduler
 (`scheduler.pm`). A standalone `Scheduler()` creates one in the default
 directory.
 
-1. Each argument is expanded with `os.path.expandvars` (for example `$GEENII_BIN`).
+1. Each argument is expanded with `os.path.expandvars` (for example `$HOME`).
 2. `pm.start(argv, env=, cwd=working_dir, pid=<run ID>)` starts the command
    without a shell, in its own process group. The run ID is
    `<task>-<UTC YYYYmmddTHHMMSS>-<4 hex>`. The task name is sanitized for
@@ -407,25 +367,10 @@ Async callables are awaited. Sync callables run in the default executor. A
 timeout or `stop()` cancels async callables, but a sync callable keeps running
 in its thread, because Python threads can't be interrupted.
 
-### Main loop
+### Timing
 
-```
-start() → clear stop event; asyncio.create_task(_run())
-
-_run():
-  _schedule[name] = task.next_run()        for every task at startup
-  every 1 second:
-    with _lock:
-      for each task:
-        if now >= _schedule[name]:
-          previous run still active and not allow_overlap → log warning, skip
-          otherwise → _launch(task)         (tracked in _running_tasks and _active[name])
-          at:   → mark for removal
-          cron: → _schedule = next_run(after=now)
-      remove finished one-shot tasks
-```
-
-Behavior that follows from this design:
+The main loop checks every second which tasks are due and starts each due
+task as its own asyncio task. This gives the following behavior:
 
 - **Resolution** is about 1 second. Due tasks are started as independent
   asyncio tasks, so a slow task does not block the loop.
@@ -476,11 +421,6 @@ ProcessingAgent / geenii pm CLI
 
 The daemon has to be running before the client can be used
 (`geenii daemon start`).
-
-`pm/process_manager_service.py` is kept for compatibility.
-`ProcessManagerService(socket_path, pm=)` is a `DaemonServer` whose
-`ProcessHost` uses the given `ProcessManager`, and the module's `main()` runs
-the daemon.
 
 ### Commands: shell or no shell
 
@@ -549,9 +489,8 @@ It then rewrites `meta.json` (atomically, via a temporary file and
 **Orphans.** `recover()` looks for `meta.json` files still in the `running`
 (or `pending`) state. That only happens if the previous daemon was killed
 without a clean shutdown. The daemon calls `recover()` once at startup,
-before it accepts connections. It is deliberately not called in `__init__`:
-short-lived instances in the same directory, such as a local
-`geenii scheduler run`, must not touch the daemon's live records. Those processes are
+before it accepts connections; a `ProcessManager` you create yourself doesn't,
+so it never touches the daemon's live records. Those processes are
 marked `orphaned`, with an explanation in `error`: whether they are still
 running is unknown. Because the output goes straight to the log files, any
 output they produce is still captured. They are not
@@ -626,8 +565,7 @@ Every line has the same envelope: `ts`, `component` (`pm`, `scheduler`,
   starts.
 
 Stats (`geenii/proc_stats.py`) are counted per local day and per
-(component, name). Each monthly file is aggregated once and cached like the AI
-usage stats (`usage_stats.UsageStatsCache`).
+(component, name).
 
 | Endpoint | Returns |
 |----------|---------|
@@ -639,15 +577,12 @@ The console shows these under **System → Process stats**.
 
 ---
 
-## Known issues
-
-No open issues are currently tracked for these components.
-
-Remaining limits:
+## Limitations
 
 - **Scheduler:** a timeout can't interrupt a sync `module` callable, which
   keeps running in its worker thread.
-- **Process Manager:** skill argument filters on `command` arguments can be
-  bypassed with shell syntax (see
-  [Commands: shell or no shell](#commands-shell-or-no-shell)). This is being
-  tracked as a separate `ToolFilter` fix.
+- **Process Manager:** skill argument filters on `command` arguments only
+  check the start of the command line and can be bypassed with shell syntax
+  (see [Commands: shell or no shell](#commands-shell-or-no-shell)).
+- **Daemon socket:** no authentication; access is controlled only by the
+  socket file's permissions.

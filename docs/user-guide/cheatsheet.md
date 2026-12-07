@@ -70,7 +70,7 @@ geenii agent -n my-agent -c "<context id>" "And what about Germany?"
 ### `geenii agents` — Manage agents
 
 Agents are markdown files in `.geenii/agents/` or `~/.geenii/agents/` (see the
-[agents guide](user-guide/agents.md)); there is no command to create one.
+[agents guide](agents.md)); there is no command to create one.
 
 ```bash
 # List all configured agents

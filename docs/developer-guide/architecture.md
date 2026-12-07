@@ -12,7 +12,6 @@ It is organized around a small set of concepts:
 | **Skill** | A directory with a `SKILL.md` (Anthropic skill format) whose instructions are injected into the system prompt | [skills.md](skills.md) |
 | **Scheduler** | Cron-style runner that executes tasks (typically agent runs) from a JSON config | [processes.md](processes.md) |
 | **Server** | FastAPI app exposing agents, tools, completions and agent chats over HTTP (`/api/v1`) | [server.md](server.md) |
-| **Web UI** | React/Tauri frontend for the server (`geenii-ui/`) | [web-ui.md](web-ui.md) |
 
 All user-facing configuration lives in a `.geenii/` directory; see [Configuration](../user-guide/configuration.md).
 
@@ -42,7 +41,7 @@ src/
     ├── tools.py            # Built-in tool registration + MCP server tool discovery
     ├── core/
     │   ├── tools.py        # Decorator-registered utility tools (file ops, notifications)
-    │   └── tasks.py        # Functions runnable by the scheduler (cleanup, run_agent)
+    │   └── tasks.py        # Functions runnable by the scheduler
     ├── skills.py           # SkillSpec, SkillRegistry, skill discovery paths
     ├── mcp_config.py       # mcp.json access, cached McpClient per server
     ├── mcp_client.py       # McpClient (sync fastmcp wrapper)
@@ -50,10 +49,9 @@ src/
     │   ├── interfaces.py   # AIProvider + capability interfaces (completion, chat, image, TTS, STT)
     │   ├── ollama/         # Ollama (chat, tools, JSON output) — most complete
     │   ├── openai/         # OpenAI (chat, tools, images, transcription)
-    │   ├── geenii/         # Placeholder self-provider
-    │   ├── hf/ kokoro/ whisper/   # Experimental extras
+    │   ├── anthropic/      # Anthropic (chat, tools)
     │   └── ...
-    ├── memory.py           # ChatMemory implementations (in-memory, JSONL file)
+    ├── memory.py           # ChatMemory implementations (in-memory, JSONL file, SQLite)
     ├── hitl.py             # Human-in-the-loop controllers (auto-approve, file ticket, HTTP poll)
     ├── daemon/             # geenii daemon: ProcessHost + socket server + client
     ├── pm/                 # Process manager (background jobs, logs on disk)
@@ -61,17 +59,14 @@ src/
     ├── supervisor.py       # Asyncio process supervisor with log bus (used by the daemon)
     ├── proc.py             # Shared subprocess helpers (spawn, process groups, terminate)
     ├── sandbox.py          # Docker sandbox helpers for running Python in a container
-    ├── server/             # FastAPI HTTP server: /api/v1 routes, agent chat sessions, static web GUI
+    ├── server/             # FastAPI HTTP server: /api/v1 routes, agent chat sessions, static files
     ├── cli/                # click command groups (agent, agents, tools, skills, scheduler, info)
     ├── logs.py             # Logging setup, rotating file handlers
     └── utils/              # Cache (SQLite), JSON/TOML helpers, frontmatter parser, system report, ...
-
-geenii-ui/                  # React + Tauri web/desktop UI for the server
-www/                        # Static files served by the server at / (GEENII_WWW_DIR)
 ```
 
-The HTTP server is described in [server.md](server.md), the frontend in
-[web-ui.md](web-ui.md).
+The HTTP server is described in [server.md](server.md). It serves static files
+at `/` only when `GEENII_WWW_DIR` is set to an existing directory.
 
 ## Request lifecycle
 
@@ -137,11 +132,22 @@ and requests/responses plus token usage are appended to JSONL logs under
 | Function cache | SQLite via `@cached(ttl=...)` (`utils/cached.py`) | Used for model enumeration and MCP tool listings (1 h TTL); disable with `GEENII_CACHE_DISABLED=true` |
 | Model catalogs | `$GEENII_CACHE_DIR/{ollama,openai}.models.json` | Snapshots written on model enumeration |
 
-See [Caching](caching.md) for every cache, its scope, and how to invalidate it.
+See [Caching](../user-guide/configuration.md#caching) for what is cached and how to bypass or clear the cache.
 
 ## Concurrency model
 
-The agent runtime is asyncio-based. Blocking provider SDK calls are pushed to a
-thread via `asyncio.to_thread`; sync tool handlers run in the default executor;
-shell tools run `subprocess` in a worker thread. The CLI wraps everything in a
-single `asyncio.run()`.
+The agent runtime is synchronous: `process()`, task `execute()` methods,
+provider calls, tool `invoke()` and HITL controllers are plain blocking
+functions and generators. Async-only libraries, such as the fastmcp client,
+run on one shared background event loop (`geenii/utils/async_bridge.py`), so
+sync code can call them from any thread.
+
+- **CLI:** runs the agent in the calling thread.
+- **HTTP server:** each chat turn runs in its own thread, and its events are
+  streamed back to the client. Sync route handlers run in FastAPI's
+  threadpool.
+- **Daemon:** the process manager, scheduler and supervisor are asyncio-based
+  and run in the daemon's event loop.
+
+To run several agents at once, use one thread or process per agent; a single
+agent instance is not meant to be shared between concurrent callers.

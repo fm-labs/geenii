@@ -12,7 +12,9 @@ uv run geenii --help
 
 The CLI operates on the `.geenii` directory in the current working directory
 (or in `GEENII_WORKING_DIR`) and on `~/.geenii`, see
-[Configuration](../user-guide/configuration.md)).
+[Configuration](../user-guide/configuration.md).
+
+For common commands at a glance, see the [Cheatsheet](../user-guide/cheatsheet.md).
 
 ## Global Options
 

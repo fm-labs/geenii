@@ -35,16 +35,19 @@ Set the appropriate API key as an environment variable (or in `.geenii/.env`):
 | OpenAI | `OPENAI_API_KEY` |
 | Anthropic | `ANTHROPIC_API_KEY` |
 | Ollama Cloud | `OLLAMA_API_KEY` |
-| OpenRouter | `OPENROUTER_API_KEY` (not yet implemented) |
 
 ### Local models (recommended)
 
 For local inference, install [Ollama](https://ollama.com/download) and pull at
-least one model:
+least one model. The default model is `ollama:gemma4:latest`:
 
 ```bash
-ollama pull qwen3:8b
+ollama pull gemma4
 ```
+
+To use another model by default, set `GEENII_DEFAULT_COMPLETION_MODEL`, for
+example to `ollama:qwen3:8b` (see
+[Model defaults](configuration.md#model-defaults)).
 
 Ollama is detected automatically at `http://localhost:11434` (override with
 `OLLAMA_HOST`).

@@ -1,7 +1,9 @@
 # Building
 
-This guide covers building Geenii from source: running the development
-environment, producing distributable artifacts, and building the Docker image.
+This guide covers building Geenii from source: producing distributable
+artifacts and building the Docker image. For setting up a development
+environment, linting and running the tests, see
+[CONTRIBUTING.md](https://github.com/fm-labs/geenii/blob/main/CONTRIBUTING.md#development-setup).
 
 ## Prerequisites
 
@@ -10,43 +12,11 @@ environment, producing distributable artifacts, and building the Docker image.
 - [Docker](https://www.docker.com/) (for image builds)
 - [PyInstaller](https://pyinstaller.org/) (bundled as a dev dependency)
 
-## Development setup
-
 ```bash
 git clone https://github.com/fm-labs/geenii.git
 cd geenii
 uv sync --group dev
 ```
-
-This installs all runtime and dev dependencies (pytest, ruff, pyinstaller,
-nuitka, testcontainers) into a virtual environment managed by uv.
-
-Run the CLI from source:
-
-```bash
-uv run geenii --version
-uv run geenii info
-```
-
-## Linting
-
-The project uses [ruff](https://docs.astral.sh/ruff/) for linting:
-
-```bash
-uv run ruff check src/
-```
-
-## Testing
-
-Tests use pytest. The `src/` directory is on the Python path via
-`tool.pytest.ini_options` in `pyproject.toml`.
-
-```bash
-uv run pytest tests/ -v
-```
-
-Some tests use [testcontainers](https://testcontainers-python.readthedocs.io/)
-and require a running Docker daemon.
 
 ## Build targets
 
@@ -127,43 +97,24 @@ The image is a two-stage build:
 2. Creates a non-root `geenii` user (UID/GID 33311).
 3. Copies the PyInstaller output from the builder stage to `/opt/geenii/`
    and symlinks `/usr/bin/geenii`.
-4. Sets the entrypoint to `container/entrypoint.sh`, which delegates to
-   `geenii`.
 
 ```
 WORKDIR  /workspace
 USER     geenii
-ENTRYPOINT ["/usr/bin/entrypoint"]
-CMD      ["--help"]
+CMD      ["geenii", "--help"]
 ```
+
+The image has no entrypoint, so the command to run starts with `geenii`.
 
 ### Running the image
 
 ```bash
-docker run --rm geenii:latest --version
-docker run --rm -v $(pwd)/.geenii:/.geenii geenii:latest agent "Hello"
+docker run --rm geenii:latest geenii --version
+docker run --rm -v $(pwd)/.geenii:/workspace/.geenii geenii:latest geenii agent "Hello"
 ```
 
 See the [Docker user guide](../user-guide/docker.md) for volume mounts,
 data persistence, and production usage.
-
-## CI/CD
-
-GitHub Actions workflows in `.github/workflows/`:
-
-| Workflow | Trigger | What it does |
-|---|---|---|
-| `ci.yml` | Push/PR to `main` | Lint with ruff, run pytest on Python 3.14 + 3.14 |
-| `publish.yml` | Tag `v*` | Build PyInstaller binaries for linux/amd64, linux/arm64, darwin/amd64, darwin/arm64; create GitHub release with tarballs + checksums |
-| `publish_image_multiarch.yml` | Tag `v*` | Build Docker images for linux/amd64 + linux/arm64, push to Docker Hub, create multi-arch manifest, smoke test |
-
-### Release process
-
-1. Bump version in `pyproject.toml`.
-2. Commit and push to `main`.
-3. Tag the commit: `git tag v0.3.3 && git push --tags`.
-4. CI builds binaries and Docker images, creates a GitHub release, and pushes
-   the image to Docker Hub as both `<tag>` and `latest`.
 
 ## Project entry points
 

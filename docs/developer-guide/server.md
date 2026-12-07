@@ -3,7 +3,7 @@
 `geenii.server` is a FastAPI app that exposes agents, tools, AI completions,
 agent chat sessions, apps and the [geenii daemon](processes.md#the-geenii-daemon-geeniidaemon)
 (process manager, scheduler, supervisor) over HTTP. It is the backend of
-the web UI ([web-ui.md](web-ui.md)) and also serves the built UI as static
+the web UI and also serves the built UI as static
 files.
 
 ## Running
@@ -42,7 +42,6 @@ Interactive API docs are at `http://localhost:33311/docs` (OpenAPI at
 | `daemon_helper.py` | Shared helpers for routes that use the geenii daemon (see [Daemon-backed routes](#daemon-backed-routes)) |
 | `apps_routes.py` | `/apps` — GeeApps, through the daemon's `apps.*` methods (see [apps.md](apps.md#http-api)) |
 | `security.py` | `dep_current_user` (stub, see [Security](#security)) |
-| `flow_routes.py` | Placeholder, not mounted |
 
 ## Startup
 
@@ -233,17 +232,17 @@ How it works:
 
 ## Static web GUI
 
-If `WWW_DIR` exists (`GEENII_WWW_DIR`, default `<repo>/www`), it is mounted at
-`/` with `html=True`. It is mounted after the API routes, so `/api/v1/*`
-always wins. Put the built UI (`geenii-ui/dist`) there to serve it from the
-API server.
+If `GEENII_WWW_DIR` is set to an existing directory, it is mounted at `/`
+with `html=True` (it is not set by default). It is mounted after the API
+routes, so `/api/v1/*` always wins. Point it at a built web UI to serve the
+UI from the API server.
 
 ## Security
 
-There is **no authentication** yet. `dep_current_user` is attached to every
+There is **no authentication**. `dep_current_user` is attached to every
 router except `public_routes`, but it always returns
 `User(username="user@localhost")`. The `_apptoken` the UI adds to app URLs
-(see [apps.md](apps.md#ui)) is a fixed stub that nothing checks. CORS
+(see [apps.md](apps.md#opening-an-app-from-the-web-ui)) is a fixed stub that nothing checks. CORS
 allows all origins. Because `/tools/{name}/execute` and `/chats` can run
 shell commands, bind the server to `127.0.0.1` (the default) and do not
 expose it on a network.

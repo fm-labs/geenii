@@ -35,6 +35,7 @@ How to set up, configure, and use Geenii.
 - **[Workers and Agent Mail](user-guide/workers.md)** — running agents
   unattended, sending them mail, and the shared blackboard.
 - **[Docker](user-guide/docker.md)** — running Geenii in Docker.
+- **[Cheatsheet](user-guide/cheatsheet.md)** — common commands at a glance.
 
 ## CLI Reference
 
@@ -43,12 +44,21 @@ Every command and option, one page per subcommand.
 - **[CLI Reference Index](cli-reference/index.md)** — global options, full
   command tree, and links to each subcommand page.
 
+## UI Guide
+
+The geenii web UI (`geenii-ui`, a separate repository).
+
+- **[Widgets in the UI](ui-guide/widgets.md)** — how the UI renders widgets,
+  the desktop app's limits, adding your own widgets, and the demo commands.
+
 ## Developer Guide
 
-Internals for contributors and library consumers.
+For developers building on or extending Geenii: architecture, Python and
+HTTP APIs, and extension points. To work on Geenii itself, see
+[Contributing](https://github.com/fm-labs/geenii/blob/main/CONTRIBUTING.md).
 
 - **[Architecture](developer-guide/architecture.md)** — components, package
-  layout, request lifecycle, caching, and concurrency model.
+  layout, request lifecycle, provider dispatch, state, and concurrency model.
 - **[Agents](developer-guide/agents.md)** — agent runtime, agent registry and
   plugins, task queue, HITL controllers, and programmatic API.
 - **[Workers](developer-guide/workers.md)** — the unattended serve loop,
@@ -57,36 +67,35 @@ Internals for contributors and library consumers.
   blackboard and the shared file store: storage, formats, atomicity, and the
   agent tools.
 - **[Apps](developer-guide/apps.md)** — GeeApps: manifests, app types
-  (including container and link apps), the daemon, HTTP API and UI.
-- **[Messages & Content Parts](developer-guide/messages.md)** — internal
-  message formats, content part types, and per-provider wire mappings.
+  (including container and link apps), the daemon, and the HTTP API.
+- **[Messages & Content Parts](developer-guide/messages.md)** —
+  message formats, content part types, per-provider wire mappings, and the
+  tool call flow.
 - **[Providers & Models](developer-guide/providers.md)** — provider interfaces,
   implemented providers, request/response models, and how to add a provider.
 - **[Tools](developer-guide/tools.md)** — tool types, built-ins, MCP server
   tools, and registering your own.
 - **[MCP Servers](developer-guide/mcp.md)** — `mcp.json`, the MCP client and
-  its caches, MCP tools, the `geenii mcp` CLI, the `/mcp` HTTP API and web UI.
+  its connections, MCP tools, the `geenii mcp` CLI, and the `/mcp` HTTP API.
 - **[Skills](developer-guide/skills.md)** — the `SKILL.md` format, discovery,
   selection, and how skill instructions reach the model.
 - **[Sandbox](developer-guide/sandbox.md)** — Docker-based code isolation,
-  security model, SandboxTool API.
-- **[Process Management](developer-guide/processes.md)** — Supervisor,
-  Scheduler, and Process Manager internals, APIs, and known issues.
+  security model, runtimes, and the Python API.
+- **[Process Management](developer-guide/processes.md)** — the geenii
+  daemon and its wire protocol; Supervisor, Scheduler and Process Manager
+  APIs; the process event log.
 - **[Flow](developer-guide/flow.md)** — step pipelines: flow specs, references
   between steps, built-in steps, and writing your own.
 - **[Memory](developer-guide/memory.md)** — ChatMemory abstraction and
   persistence implementations.
 - **[Usage Tracking](developer-guide/usage-tracking.md)** — how token usage
-  is recorded per completion, what is (not) tracked, and the `/usage` command.
-- **[Logging](developer-guide/logging.md)** — what gets logged where and
-  when: Python logging setup, JSONL logs, process and service output.
-- **[Caching](developer-guide/caching.md)** — the `@cached` function cache,
-  MCP client and session caches, prompt caching, and the cache directory.
+  is recorded per completion, the usage log format, the `/usage` command and
+  usage statistics.
+- **[Logging](developer-guide/logging.md)** — what gets logged where:
+  Python logging setup, JSONL log formats, process and service output.
 - **[HTTP Server](developer-guide/server.md)** — the FastAPI `/api/v1` API:
   endpoints, error format, streamed agent chats, security.
 - **[Widgets](developer-guide/widgets.md)** — the `widget` content part:
-  built-in widgets and their data, rendering, security, adding your own.
-- **[Web UI](developer-guide/web-ui.md)** — the React/Tauri frontend: boot
-  sequence, `useApi()`, and which views use which endpoints.
-- **[Building](developer-guide/building.md)** — dev setup, linting, testing,
-  build targets (wheel, PyInstaller, Docker), CI/CD, and releases.
+  sending widgets, built-in widgets and their data, security, custom widgets.
+- **[Building](developer-guide/building.md)** — build targets (wheel,
+  PyInstaller binaries, Docker image) and entry points.

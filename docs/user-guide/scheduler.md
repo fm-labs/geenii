@@ -43,7 +43,7 @@ See the [scheduler CLI reference](../cli-reference/scheduler.md) for the full se
       "enabled": true,
       "name": "drink_more_water_reminder",
       "interval": "cron:* * * * *",
-      "cmd": ["$GEENII_BIN", "agent", "--name", "mac-bot",
+      "cmd": ["geenii", "agent", "--name", "mac-bot",
               "Display a friendly desktop notification reminding me to drink water."],
       "env": {"SOME_VAR": "value"},
       "timeout": 300
@@ -51,8 +51,8 @@ See the [scheduler CLI reference](../cli-reference/scheduler.md) for the full se
     {
       "name": "one_time_job",
       "interval": "at:2026-07-08T18:00:00+00:00",
-      "module": "geenii.core.tasks.run_agent",
-      "params": ["mac-bot"]
+      "module": "mytasks.reports.send_weekly",
+      "params": ["team@example.com"]
     }
   ]
 }
@@ -63,7 +63,7 @@ See the [scheduler CLI reference](../cli-reference/scheduler.md) for the full se
 | `name` | Task name (required). Must be unique; later entries with the same name are skipped |
 | `interval` | Schedule expression (required). See [Interval formats](#interval-formats) |
 | `cmd` | Command to run as a subprocess, as a list of strings. `$VAR` placeholders are filled in from the scheduler's environment |
-| `module` | Dot-path to a Python callable (for example `geenii.core.tasks.cleanup`). The last segment is the function name. Use either `cmd` or `module`, not both |
+| `module` | Dot-path to a Python callable (for example `mytasks.backup.run`). The last segment is the function name. Use either `cmd` or `module`, not both |
 | `params` | List of strings passed to a `module` callable (see [`module` tasks](#module-tasks-python-callable)) |
 | `env` | Extra environment variables. For `cmd` tasks they are merged into the subprocess environment; `module` callables receive them as an argument |
 | `working_dir` | Working directory for `cmd` tasks |
@@ -122,9 +122,12 @@ therefore stopped as well.
 
 ### `module` tasks (Python callable)
 
-The `module` string is resolved to a Python callable: `geenii.core.tasks.cleanup`
-imports `geenii.core.tasks` and looks up `cleanup`. Both sync functions (run in
-a thread pool) and async functions are supported.
+The `module` string is resolved to a Python callable: `mytasks.backup.run`
+imports `mytasks.backup` and looks up `run`. The module must be importable in
+the daemon's Python environment, for example installed into it or on
+`PYTHONPATH`. The standalone binary can only import modules bundled with it,
+so use `cmd` tasks there. Both sync functions (run in a thread pool) and async
+functions are supported.
 
 The call depends on the function's signature:
 
@@ -136,18 +139,6 @@ The call depends on the function's signature:
 `timeout` cancels async functions. A sync function can't be interrupted: when
 the timeout is exceeded, the scheduler stops waiting for it and logs the
 timeout, but the function keeps running in its thread.
-
-## Built-in task functions
-
-Built-in task functions live in `geenii/core/tasks.py`:
-
-| Function | Behavior |
-|---|---|
-| `cleanup` | Maintenance stub (logs only) |
-| `run_agent` | Stub for in-process agent runs (logs only) |
-
-To run a command, use a `cmd` task. It is killed when the task times out or
-the scheduler stops, and its output is logged line by line.
 
 ## Runtime behavior
 

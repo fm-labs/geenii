@@ -17,13 +17,62 @@ documentation fixes and code contributions are all welcome.
 
 ## Development setup
 
+Requirements: Python 3.14+, [uv](https://docs.astral.sh/uv/), and Docker for
+some tests and the image build.
+
 ```bash
+git clone https://github.com/fm-labs/geenii.git
+cd geenii
 uv sync --group dev
+```
+
+This installs all runtime and dev dependencies (pytest, ruff, pyinstaller,
+nuitka, testcontainers) into a virtual environment managed by uv.
+
+Run the CLI from source:
+
+```bash
+uv run geenii --version
 uv run geenii info
 ```
 
-See [DEVELOPER.md](DEVELOPER.md) and the [developer guide](docs/developer-guide/)
-for architecture, the web server and Docker builds.
+### Linting
+
+The project uses [ruff](https://docs.astral.sh/ruff/):
+
+```bash
+uv run ruff check .
+```
+
+### Testing
+
+Tests use pytest. The `src/` directory is on the Python path via
+`tool.pytest.ini_options` in `pyproject.toml`.
+
+```bash
+uv run pytest tests/ -v
+```
+
+Some tests use [testcontainers](https://testcontainers-python.readthedocs.io/)
+and require a running Docker daemon.
+
+### Running the web server
+
+```bash
+uv run geenii server start --reload
+```
+
+`--reload` restarts the server when source files change. The server listens
+on `http://127.0.0.1:33311`; its API is described in
+[Server](docs/developer-guide/server.md), the command in the
+[CLI reference](docs/cli-reference/server.md).
+
+### Building
+
+For building wheels, binaries and the Docker image, see
+[Building](docs/developer-guide/building.md). The
+[developer guide](docs/index.md#developer-guide) covers the architecture and
+how to extend geenii.
 
 ## Pull requests
 

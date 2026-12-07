@@ -33,8 +33,7 @@ capability; a provider implements whichever subset it supports:
 | `AIAudioTranscriptionProvider` | `generate_audio_transcription(model, audio, **kwargs)`                              |
 | `AIAudioTranslationProvider`   | `generate_audio_translation(model, audio, target_language, **kwargs)`               |
 
-All provider calls are synchronous; the agent runtime wraps them in
-`asyncio.to_thread`.
+All provider calls are synchronous, like the agent runtime that calls them.
 
 ## Implemented providers
 
@@ -54,9 +53,9 @@ intended for tests, not enumeration).
 - **Usage stats:** token counts and load/eval durations are mapped into the
   response's `usage` dict.
 - Model parameters map to Ollama options: `temperature`, `max_tokens` →
-  `num_ctx`, `top_p`, `top_k`. Streaming and thinking output are not yet
-  surfaced.
-- **Defaults:** `temperature=0.1`, `max_tokens=8192`, model=`qwen:3b`.
+  `num_ctx`, `top_p`, `top_k`. Streaming and thinking output are not
+  supported.
+- **Defaults:** `temperature=0.1`, `max_tokens=8192`.
 
 ### `openai`
 
@@ -72,22 +71,19 @@ intended for tests, not enumeration).
 - **Capabilities:** chat completion, tool calling, optimistic JSON parsing
   (same heuristic as Ollama — responses that look like JSON are promoted to
   `JsonContent`).
-- **Model listing:** a hardcoded list of known models (`claude-fable-5`,
-  `claude-sonnet-5`, `claude-opus-4-8`, `claude-opus-4-7`, `claude-opus-4-6`,
-  `claude-haiku-4-5`); all marked as cloud.
-- **Defaults:** `temperature=0.2`, `max_tokens=4096`,
-  model=`claude-opus-4-6`.
-- Tool definitions are converted via `_to_anthropic_tool()` which maps
-  the generic `parameters` schema to Anthropic's `input_schema` field.
+- **Model listing:** a fixed list of known models, all marked as cloud. Run
+  `geenii models list` to see it.
+- **Defaults:** `temperature=0.2`, `max_tokens=4096`.
+- Tool definitions are converted to Anthropic's format, with the generic
+  `parameters` schema as `input_schema`.
 - Message history maps system messages to Anthropic's top-level `system`
   parameter; `ToolCallContent` → `tool_use` blocks,
   `ToolCallResultContent` → `tool_result` blocks.
 
 ### `geenii`
 
-Placeholder self-provider exposing a single `default` model; completion methods
-raise `NotImplementedError`. Reserved for routing prompts back into Geenii's
-own agents.
+Reserved. It lists a single `default` model, but its completion methods
+raise `NotImplementedError`.
 
 ### `fake` — test provider
 
@@ -106,12 +102,6 @@ Always reports itself as configured.
 The fake provider is instantiated via `get_ai_provider("fake")` but is **not**
 in `SUPPORTED_PROVIDERS`, so it does not appear in `enumerate_providers()` or
 `enumerate_models()`.
-
-### Not yet implemented
-
-`openrouter` is a recognized name but raises `NotImplementedError`. The `hf/`,
-`kokoro/` (TTS), and `whisper/` (STT) provider packages are experimental and
-not registered in `SUPPORTED_PROVIDERS`.
 
 ## Request/response models
 
@@ -135,16 +125,17 @@ format that the agent runtime and chat layer share.
 ## Adding a provider
 
 1. Create `geenii/provider/<name>/provider.py` with a class implementing
-   `AIProvider` plus the capability interfaces you support, and expose it as
-   `ai_provider_class` at module level.
+   `AIProvider` plus the capability interfaces you support.
 2. Map `ChatCompletionRequest` → your SDK's format. For tool calling, filter
    `tool_registry.list_definitions()` by `request.tools` and convert with the
    `Tool.to_*` helpers; map returned tool calls to `ToolCallContent` parts
    (generate a `call_id` if the backend doesn't supply one).
-3. Export the class as `ai_provider_class` at the module level (all current
-   providers do this). Then add the provider to `SUPPORTED_PROVIDERS` and the
-   if/elif chain in `ai.get_ai_provider()`. Dynamic discovery via
-   `ai_provider_class` is sketched but not active yet.
+3. Export the class as `ai_provider_class` at module level.
+   `ai.get_ai_provider("<name>")` imports `geenii.provider.<name>.provider`
+   and instantiates that class, so models named `<name>:…` work right away.
+4. Add the name to `SUPPORTED_PROVIDERS` so the provider is included in
+   `enumerate_providers()` and `enumerate_models()` (and so in
+   `geenii models list`).
 
 The Ollama provider is the best template — it exercises system prompts,
 history mapping, tool definitions, structured output, and usage accounting.

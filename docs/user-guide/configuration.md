@@ -62,7 +62,7 @@ Logs, model catalogs and caches are not stored here. They go in
 directory and is shared by all working directories. (The default used to be
 `~/.geenii/.cache`; move that directory to keep existing logs, usage stats
 and agent memory.) See
-[Caching](../developer-guide/caching.md#cache-directory) for its contents.
+[Cache directory](#cache-directory) for its contents.
 
 ## Environment variables
 
@@ -70,7 +70,7 @@ and agent memory.) See
 |---|---|---|
 | `GEENII_WORKING_DIR` | `os.getcwd()` | Base working directory |
 | `GEENII_CACHE_DIR` | `~/.cache/geenii` | Cache and log directory (in the user's home, shared by all working directories) |
-| `GEENII_CACHE_DISABLED` | `false` | Set `true` to disable the `@cached` function cache |
+| `GEENII_CACHE_DISABLED` | `false` | Set `true` to disable the function cache (see [Caching](#caching)) |
 | `GEENII_HOME` | `~/.geenii` | Folder for agent mail, worker status files and the blackboard ([workers](workers.md)); read on every use. Other `~/.geenii` files don't move |
 | `GEENII_MCP_INIT_TIMEOUT` | `30` | Seconds to wait for an MCP server's `initialize` handshake ([MCP](../developer-guide/mcp.md)) |
 | `GEENII_MCP_AUTOLOAD` | `true` | The HTTP server discovers all MCP servers' tools in the background at startup; with `false`, a server loads only when an agent needs it |
@@ -79,30 +79,28 @@ and agent memory.) See
 | `GEENII_MCP_RETRY_COOLDOWN` | `60` | Seconds before an MCP server whose discovery failed is tried again |
 | `GEENII_PM_GC_MAX_AGE` | `604800` (7 days) | Default minimum age, in seconds, of finished processes removed by `geenii pm gc` |
 | `GEENII_APPROVE` | `none` | Default tool approval policy of `geenii worker serve`: `none`, `all` or a comma-separated list of tool names |
+| `GEENII_SERVER_HOST`, `GEENII_SERVER_PORT` | `127.0.0.1`, `33311` | Address of the HTTP server (`geenii server`) |
+| `GEENII_WWW_DIR` | _(not set)_ | Folder of static files the HTTP server serves at `/`; nothing is served when not set |
+| `GEENII_APPS_INSTALL_DIR` | `~/.geenii/apps` | An extra folder searched for apps, besides `~/.geenii/apps` and the project's `.geenii/apps` |
 | `OLLAMA_HOST` | `http://localhost:11434` | Ollama API endpoint |
 | `OLLAMA_API_KEY` | _(empty)_ | Bearer token for Ollama (needed for Ollama Cloud) |
 | `OPENAI_API_KEY` | _(empty)_ | OpenAI API key; the OpenAI provider counts as "configured" only when set |
-| `ANTHROPIC_API_KEY` | _(empty)_ | Reserved — the Anthropic provider is not implemented yet |
-| `MONGODB_URI`, `MONGODB_DB_NAME` | _(empty)_, `geenii_brain0` | Optional MongoDB model store (`utils/mongodb.py`) |
-| `REDIS_URI` | _(empty)_ | Optional Redis model store (`utils/redis.py`) |
-| `GEENII_CHAT_DB_PATH` | `$GEENII_CACHE_DIR/chat.db` | SQLite DB for the chat server (server repo) |
+| `ANTHROPIC_API_KEY` | _(empty)_ | Anthropic API key; the Anthropic provider counts as "configured" only when set |
 | `DEV_MODE` | `0` | When `1`, `geenii info` includes the full process environment in its report |
 
 Values are read once at import time; changing them requires restarting the process.
 
 ## Model defaults
 
-Default models are currently constants in `geenii/config.py` (not
-env-configurable):
+| Environment variable | Default | Used for |
+|---|---|---|
+| `GEENII_DEFAULT_COMPLETION_MODEL` | `ollama:gemma4:latest` | Text completion: the `default` agent and agents without a `model` |
+| `GEENII_DEFAULT_IMAGE_GENERATION_MODEL` | `openai:dall-e-2` | Image generation |
+| `GEENII_DEFAULT_AUDIO_TRANSCRIPTION_MODEL` | `openai:whisper-1` | Speech to text |
 
-| Constant | Value |
-|---|---|
-| `DEFAULT_COMPLETION_MODEL` | `ollama:qwen3:8b` |
-| `DEFAULT_IMAGE_GENERATION_MODEL` | `openai:dall-e-2` |
-| `DEFAULT_AUDIO_TRANSCRIPTION_MODEL` | `openai:whisper-1` |
-
-Agents override the completion model per-agent via the `model` field in their
-definition file; the CLI can override it per-run with `--model`.
+Agents set their own completion model with the `model` field in their
+definition file; `geenii agent --model` overrides it for one run. Run
+`geenii models list` to see the models your providers offer.
 
 ## `settings.json` — user settings
 
@@ -275,3 +273,45 @@ Everything under `$GEENII_CACHE_DIR/logs/`:
 
 See the [logging developer guide](../developer-guide/logging.md) for the
 complete list.
+
+## Cache directory
+
+`GEENII_CACHE_DIR` (default `~/.cache/geenii`) holds caches, logs and other
+runtime state. It is shared by all working directories.
+
+| Path | Contents |
+|---|---|
+| `cache.sqlite` (+ `-wal`, `-shm`) | the function cache (see [Caching](#caching)) |
+| `logs/` | AI request log, usage log, tool-use log, application logs (see [Logs](#logs)) |
+| `ollama.models.json`, `openai.models.json` | snapshot of the last model listing |
+| `agents/<name>/memory.<context_id>.{jsonl,db}`, `agents/<name>/last_context_id` | agent conversation memory |
+| `processes/<pid>/` | process manager output (removed by `geenii pm gc`) |
+| `sandboxes/<id>/Dockerfile` | generated sandbox images |
+| `tts/` | text-to-speech output |
+| `geeniid.sock` | daemon socket (default path) |
+
+Deleting the whole directory loses agent memory and logs, not just caches.
+
+## Caching
+
+Some slow lookups are cached on disk in `$GEENII_CACHE_DIR/cache.sqlite`,
+shared by the CLI, the HTTP server and the daemon:
+
+| What | Cached for | Effect |
+|---|---|---|
+| Model listing (`geenii models`, `GET /ai/models`) | 1 hour | A model you have just pulled into Ollama can take up to an hour to show up |
+| Tool lists of MCP servers | 1 hour (only non-empty lists) | New or changed tools of an MCP server show up after an hour, after changing the server's entry in `mcp.json`, or after a reload |
+
+To bypass the cache:
+
+- set `GEENII_CACHE_DISABLED=true` in the environment or a `.env` file, or
+- pass `--no-cache` to a single CLI run: `geenii --no-cache models list`.
+
+To clear it, delete `$GEENII_CACHE_DIR/cache.sqlite` and the `-wal` / `-shm`
+files next to it. There is no CLI command for that.
+
+A running process also keeps MCP connections and the parsed `mcp.json` in
+memory. After editing `mcp.json` by hand, restart the process (for example
+the HTTP server) to pick up the changes. Changes made in the web UI or through
+the HTTP API are applied right away, except for agents that are already
+running: they keep their tools until they are started again.

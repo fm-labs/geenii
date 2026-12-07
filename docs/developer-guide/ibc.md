@@ -265,7 +265,7 @@ agent, which always acts as itself (`COMMS_TOOL_NAMES`):
 | `agentmail_contacts()` | The other agents and `human`, with descriptions |
 
 `init_agent()` registers the ones an agent spec lists in `tools`, bound to
-that agent (`_register_ibc_tools()` in `geenii/g.py`); the same goes for the
+that agent; the same goes for the
 [file tools](#file-tools-for-agents). An agent whose name isn't a valid
 `AGENT_NAME_RE` name gets none of them, with a warning in the log.
 
@@ -414,7 +414,7 @@ empty.` when empty); `format_inbox` adds `[n files]` for messages with
 attachments. In `filestore.py`, `format_attachments(attachments)` renders one
 `- name (id, size)` line per file, and `format_size()` a byte count.
 
-## Known limitations
+## Limitations
 
 - **No retry:** a message whose worker crashes ends as `failed` and is not
   handled again; see [workers](workers.md#delivery).

@@ -4,8 +4,7 @@ A tool is a named, schema-described callable that the model can invoke during a
 chat completion. Tools are held in a `ToolRegistry` (`geenii/tool/registry.py`);
 each agent owns its own registry, populated by `init_agent()` from the agent
 spec (see [agents.md](agents.md#runtime-model)). Registering a name that is
-already registered logs a warning and keeps the existing tool (it no longer
-raises).
+already registered logs a warning and keeps the existing tool.
 
 ## Tool types
 
@@ -41,7 +40,7 @@ context; `invoke_tool()` builds it from its `cwd` argument:
 | `SandboxTool` | `sandbox` | Runs a command inside a Docker container with security hardening (see [sandbox.md](sandbox.md)) |
 | `McpTool` | `mcp_tool` | Forwards the call to an MCP server via fastmcp |
 | `WebFetchTool` | — | The built-in `web_fetch` tool (`geenii/tool/webtools.py`), see [`web_fetch`](#web_fetch) |
-| `ScriptTool` | `function` | Runs an executable script from a skill's `scripts/` directory, with the `args` string (`shlex`-split) as its arguments and the script's directory as cwd. Returns stdout and stderr joined by a newline as `text`, parsed into `structured_content` if that is valid JSON; a non-zero exit sets `is_error`. `register_skill_scripts()` (`geenii/skills.py`) registers one per script, named `{skill}__{script_stem}`, but nothing calls it at the moment, so skill scripts are not exposed as tools. See [skills.md](skills.md#scripts). |
+| `ScriptTool` | `function` | Runs an executable script from a skill's `scripts/` directory, with the `args` string (`shlex`-split) as its arguments and the script's directory as cwd. Returns stdout and stderr joined by a newline as `text`, parsed into `structured_content` if that is valid JSON; a non-zero exit sets `is_error`. Skill scripts are not registered as tools automatically; see [skills.md](skills.md#scripts). |
 
 `to_tool_call_result(result)` (`geenii/tool/common.py`) maps a handler's
 return value: a `ToolCallResult` is passed through, `None` becomes empty text,
@@ -132,9 +131,9 @@ registered by default.
   See the *Tool filtering* section below and [skills.md](skills.md) for how
   `allowed-tools` with argument-level patterns work.
 - The HITL controller (see [agents.md](agents.md)) provides an additional
-  approval gate. `geenii/sandbox.py` contains Docker sandbox helpers that are
-  not yet wired into the tool pipeline — see [sandbox.md](sandbox.md) for the
-  full design and integration roadmap.
+  approval gate.
+- Tools run on the host. The Docker [sandbox](sandbox.md) can be used from
+  your own code, but no tool uses it.
 
 ## MCP tools
 
@@ -172,8 +171,7 @@ str(e)}, is_error=True)`.
 
 `McpClient` targets the current MCP protocol via fastmcp's `mode="auto"`; a
 server entry with `"legacy": true` in `mcp.json` uses `mode="legacy"`. Progress
-notifications are printed to stdout; the server log and message handlers are
-placeholders that do nothing yet. The client also exposes
+notifications are printed to stdout. The client also exposes
 `list_server_capabilities()`, and reads resources with
 `get_resource_content()` / `download_resource()` (single-part text or blob
 resources only).
@@ -202,8 +200,7 @@ call, when:
   `_`-separated parts is `pass`, `passwd` or `pat` (case-insensitive; so
   `GITHUB_PAT` is redacted, `PATH` is not).
 
-`_redact_env_vars()` returns a redacted copy, so the tool itself gets the real
-values. Arguments and output are logged in full, so treat the log as
+Only the log entry is redacted; the tool itself gets the real values. Arguments and output are logged in full, so treat the log as
 sensitive.
 
 Callers and their `caller_id`:

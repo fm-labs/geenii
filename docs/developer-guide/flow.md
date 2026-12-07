@@ -685,30 +685,15 @@ Rules for processors:
 
 ---
 
-## Testing
+## Limitations
 
-Tests are in `tests/geenii/flow/test_flow.py` and
-`tests/geenii/flow/test_flow_cli.py`:
-
-```bash
-uv run pytest tests/geenii/flow -q
-```
-
-`ReadHttpProcessor` has a class attribute `transport` for tests. Set it to an
-`httpx.MockTransport` to avoid network calls:
-
-```python
-monkeypatch.setattr(ReadHttpProcessor, "transport", httpx.MockTransport(handler))
-```
-
----
-
-## Not implemented yet
-
-- Async execution, and running whole flows in the daemon or the scheduler
-  (only single steps, with `execute_pm_command`).
-- Process-based parallelism, and cancelling a running step.
-- Conditional edges, loops and retries.
-- Branch-local failure handling: with `on_error="stop"` a failure stops the
-  whole flow, not just the steps that depend on the failed step.
-- Inferring edges from `${...}` references.
+- Flows run synchronously in the calling process. Whole flows can't be run in
+  the daemon or the scheduler; only single steps can, with
+  `execute_pm_command`.
+- Parallel steps run in threads, not processes, and a running step can't be
+  cancelled.
+- No conditional edges, loops or retries.
+- With `on_error="stop"` a failure stops the whole flow, not just the steps
+  that depend on the failed step.
+- Edges are not inferred from `${...}` references; use `depends_on` or
+  explicit edges.

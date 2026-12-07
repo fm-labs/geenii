@@ -18,7 +18,7 @@ discriminator.
 | `embed`            | `EmbedContent`            | `title`, `description`, `url`, `thumbnail_url`, `video_url`       | Rich embed                                                      |
 | `tool_call`        | `ToolCallContent`         | `name`, `arguments`, `call_id`, `require_approval`, `approval_id` | Model requests a tool invocation                                |
 | `tool_call_result` | `ToolCallResultContent`   | `call_id`, `name`, `arguments`, `result`, `error`                 | Result returned to the model after tool execution               |
-| `function`         | `FunctionCallContent`     | `name`, `arguments`, `result`                                     | Legacy function call (not used by the agent runtime)            |
+| `function`         | `FunctionCallContent`     | `name`, `arguments`, `result`                                     | Deprecated: not used by the agent runtime; use `tool_call`     |
 | `confirmation`     | `UserConfirmationContent` | `confirmation_id`, `text`, `confirmed`                            | HITL approval request/response                                  |
 | `interaction`      | `UserInteractionContent`  | `interaction_id`, `interaction_type`, `text`, `choices`, `choice` | Generic user interaction                                        |
 | `widget`           | `WidgetContent`           | `name` (dot-notation, e.g. `geenii.clock`), `data`, `heading`, `text` | UI widget; the UI renders it if known, else shows `text` (fallback); `heading` is a small header above either (titles inside `data` are rendered by the widget itself) |
@@ -168,7 +168,7 @@ System-role messages in history are **skipped** (system prompt is passed separat
 The first block gets `"cache_control": {"type": "ephemeral"}` for prompt
 caching.
 
-**Tool definitions:** Generic defs are mapped via `_to_anthropic_tool()`: `parameters` → `input_schema`.
+**Tool definitions:** Generic defs are mapped to Anthropic's format: `parameters` → `input_schema`.
 
 **Output format:**
 - `output_schema` → `output_config = {"format": {"schema": ..., "type": "json_schema"}}`

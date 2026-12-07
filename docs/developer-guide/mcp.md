@@ -1,32 +1,15 @@
 # MCP Servers
 
 Geenii is an [MCP](https://modelcontextprotocol.io) **client**. It connects to
-the MCP servers declared in `mcp.json` and uses them in four places:
+the MCP servers declared in `mcp.json` and uses them in three places:
 
 | Where | What it does with MCP |
 |---|---|
 | Agents | Tools from the servers in an agent's `mcp_servers` become callable tools (`mcp__<server>__<tool>`) |
 | CLI | `geenii mcp server …` lists servers and inspects, calls and downloads from them |
 | HTTP server | `/api/v1/mcp/…` lists, adds, edits and deletes servers, fetches a server's tools and calls them. MCP tools also show up in `/api/v1/tools/` |
-| Web UI | Console → Configure → MCP shows the servers, their config and their tools, has a form to run each tool, and an editor to add, edit and delete servers |
 
-Geenii does not host an MCP server itself, and does not use MCP prompts yet.
-
-## Code map
-
-| Module | Role |
-|---|---|
-| `geenii/mcp_config.py` | Reads and merges `mcp.json`, writes server entries to the root `mcp.json`, expands `${VAR}` placeholders, caches the merged config, and caches one `McpClient` per server |
-| `geenii/mcp_client.py` | `McpClient`: a synchronous wrapper around fastmcp's async `Client` |
-| `geenii/tool/mcp_tool.py` | `McpTool`: a `Tool` that forwards `invoke()` to an MCP server |
-| `geenii/tool/registry.py` | `ToolRegistry.register_mcp_tools()` turns a `tools/list` result into `McpTool`s |
-| `geenii/tools.py` | `read_mcp_server_tools()` (discovery, cached) and `init_mcp_server_tools()` |
-| `geenii/mcp_loader.py` | `McpToolLoader`: discovers servers' tools in the background, once per server, and tracks their load status |
-| `geenii/project_mcp.py` | Clients and tools of the MCP servers defined in projects, for project agents |
-| `geenii/cli/mcp_cli.py` | The `geenii mcp` command group |
-| `geenii/server/mcp_routes.py` | The `/mcp` HTTP routes |
-| `geenii-ui/src/app/mcp-servers/` | React providers and components for the MCP view |
-| `geenii-ui/src/app/catalog/` | Docker MCP Catalog browser (static catalog data, see [web-ui.md](web-ui.md#docker-mcp-catalog)) |
+Geenii does not host an MCP server itself, and does not use MCP prompts.
 
 ## Configuration
 
@@ -77,8 +60,8 @@ String values may contain `${VAR}` placeholders:
 ```
 
 `get_mcp_config_for_server(name, compile=True)` returns a **copy** of the entry
-with the placeholders replaced by values from the merged top-level `env` map
-(`_expand_env_vars_in_server_config()`). The cached config and the files keep
+with the placeholders replaced by values from the merged top-level `env` map.
+The cached config and the files keep
 the placeholders. `get_mcp_client_for_server()` uses the compiled entry, so
 clients connect with real values.
 
@@ -129,8 +112,7 @@ event loop, whichever thread calls it.
   `list_resources()`, `list_prompts()`, `call_tool(name, args)`,
   `get_resource_content(uri)` and `download_resource(uri, path, overwrite)`.
   Only single-part text or blob resources are supported.
-- **Handlers:** progress notifications are printed to stdout. The log and
-  message handlers do nothing yet.
+- **Handlers:** progress notifications are printed to stdout.
 
 There are two ways to get a client:
 
@@ -193,8 +175,7 @@ its image first. So discovery goes through one process-wide `McpToolLoader`
   `GEENII_MCP_AGENT_WAIT_TIMEOUT`, so an agent only gets tools from the servers
   it lists, and none without `mcp_servers`. A server already loaded by the
   startup preload is used as is; one still loading is waited for.
-- **CLI:** `geenii tools` waits for all servers, with no timeout. (`cli/ai_cli.py`
-  does the same, but it isn't registered as a `geenii` command.)
+- **CLI:** `geenii tools` waits for all servers, with no timeout.
 
 `McpTool.invoke()` calls the tool through the cached client and maps the
 `CallToolResult` to a `ToolCallResult`:
@@ -303,115 +284,34 @@ other keys are left out. The full entry, with `env` and `headers` masked, is at
 
 All JSON from the MCP SDK is snake_case (`input_schema`, `output_schema`,
 `structured_content`, `is_error`), because it's produced by `model_dump()`
-without aliases. Frontend code has to use the same names (see `McpServerTool`
-in `geenii-ui/src/app/mcp-servers/types.ts`).
+without aliases. Clients have to use the same names.
 
 These endpoints call the server directly, through the cached client. This
 differs from `POST /tools/mcp__<server>__<tool>/execute`, which goes through
 `McpTool` and `invoke_tool()`: that one maps the result to a `ToolCallResult`
 and writes a tool-use log entry. The `/mcp` tool call writes no tool-use log.
 
-## Web UI
+## Limitations
 
-Route: `#/console/configure/mcp-servers` (`console/configure-page.tsx` →
-`McpServersSettingsView`).
-
-```
-McpServersSettingsView
-└── McpServersProvider              GET /mcp/servers           servers, loading, error, refresh(reload),
-    │                               GET /mcp/status            getServerConfig, createServer,
-    │                                                          updateServer, deleteServer,
-    │                                                          statuses, reloadServer
-    └── McpServersAdminView         filter, server list, selection, add / edit / delete
-        ├── McpServerConfigEditor   in a Sheet                 form ↔ JSON editor for one mcp.json entry
-        └── McpServerProvider       keyed by server name       tools, resources, loading, loaded, error,
-            │                                                  fetchTools(), callTool(name, args)
-            ├── McpServerViewHead   name, type, command/url, edit, delete, close
-            ├── McpServer           config fields ↔ raw JSON toggle
-            └── McpServerActions    GET /mcp/servers/{name} on mount; tool list
-                └── McpServerToolForm   rjsf form from input_schema → POST …/tool/call
-```
-
-- **Server list:** the filter matches name and command/url. Refresh calls
-  `refresh(true)`, which reads `mcp.json` again on the server.
-- **Add / edit / delete:** "Add server" opens `McpServerConfigEditor` empty;
-  Edit first loads the full entry with `GET …/config`, because the list summary
-  leaves out `headers`, `cwd`, `timeout` and other keys. Saving calls
-  `POST /mcp/servers` or `PUT /mcp/servers/{name}`; Delete asks for
-  confirmation, then calls `DELETE`. Each refreshes the list afterwards. Masked
-  values the user leaves empty are sent back as `********` and so kept. The
-  name can't be changed when editing.
-- **Editor:** stdio (command, args, env, cwd) or remote (URL, Streamable HTTP
-  or SSE, headers), plus description, timeout and `legacy`. Keys the form has
-  no field for are passed through unchanged. JSON mode edits the same entry as
-  text. Validation mirrors the server's (name pattern, command or URL
-  required, unique names).
-- **Load status:** each list row and the details header show the server's
-  tool discovery status as a `McpServerStatusBadge`: not loaded, queued,
-  loading, `N tools` or failed (hover for details). A failed server's error is
-  shown under its command. `refresh()` also fetches `GET /mcp/status`, and the
-  provider polls it every 2 s while any server is queued or loading, and not
-  otherwise. Reload in the details header calls
-  `POST /mcp/servers/{name}/reload`. An API server without the status route
-  shows no status.
-- **Details card:** keyed by server name, so a server's tools are fetched once
-  each time it's selected. The tools Refresh button fetches again, but gets
-  the same result back (see [Known issues](#known-issues)).
-- **Tool results:** shown as success or error from `is_error`, with the time
-  taken. Text content is shown as text, then `structured_content` as JSON, then
-  the raw result, collapsed.
-- **Shared code:** the parameter table is `ParametersTable` from
-  `app/tools/tools.view.tsx`, shared with the Tools view.
-
-## Tests
-
-```bash
-uv run pytest tests/geenii/test_mcp_config.py tests/geenii/test_mcp_loader.py tests/geenii/test_mcp_routes.py tests/geenii/test_init_agent_for_project.py
-```
-
-| File | Covers |
-|---|---|
-| `tests/geenii/test_mcp_config.py` | `${VAR}` expansion (which fields, unknown names, non-string values), merging the root and project files, compiled configs being copies, and the root-file write helpers (create, keep other keys, reload, drop cached clients, delete) |
-| `tests/geenii/test_mcp_loader.py` | `McpToolLoader` with a fake discovery: one discovery per server, attached registries, retries and the cooldown, timeouts, reload and forget, the server's tool registry not waiting at startup, the status and reload routes, and concurrent SQLite cache writes |
-| `tests/geenii/test_mcp_routes.py` | The `/mcp/servers` CRUD routes: masking, create validation and name clashes, keeping masked values on update, `404` / `409` for unknown and project-only servers, delete |
-| `tests/geenii/test_init_agent_for_project.py` | Skills and MCP servers of project agents: lookup order, the default agent, config, shared discovery, and a real stdio server |
-
-All of them use the `mcp_dirs` fixture in `tests/geenii/conftest.py`. It points the
-root and project `mcp.json` at temp dirs and empties the config and client
-caches, so the real `~/.geenii/mcp.json` is never read or written. The route
-tests use `TestClient(app)` without `with`, so the app's lifespan, which
-connects to every configured server to discover its tools, doesn't run. Only
-`test_init_agent_for_project.py` connects to an MCP server, a local stdio one.
-
-## Known issues
-
-- **Stale clients after a manual config change:** `get_mcp_client_for_server()`
-  caches clients by name only. Changes made through the API drop the cached
-  client, but after you edit `mcp.json` by hand, `reload=true` updates the
-  server list while tool calls and `GET /mcp/servers/{name}` keep using the
-  old connection and config until the process restarts.
-- **Project file overrides API edits:** a server defined in both files is
-  read from the project `mcp.json`. Its update succeeds against the root file,
-  but has no effect until the project entry is removed.
+- **Hand edits of `mcp.json`:** `GET /mcp/servers?reload=true` updates the
+  server list, but tool calls and `GET /mcp/servers/{name}` keep using the old
+  connection and config until the process restarts. Changes made through the
+  API take effect right away.
+- **Project file wins:** a server defined in both files is read from the
+  project `mcp.json`. Updating it through the API changes the root file, which
+  has no effect until the project entry is removed.
 - **Running agents aren't updated:** adding, changing or deleting a server
-  through the API updates the server's `tool_registry`, but not the tools of
-  agents that are already running. A hand edit of `mcp.json` updates neither;
-  use `POST /mcp/servers/{name}/reload`.
-- **Shutdown can wait for discovery:** cancelling a running discovery isn't
-  possible, so a server that is still starting (for example pulling its image)
-  can delay process exit until it finishes or times out.
-- **Tool lists never refresh:** `McpClient` never invalidates its list cache,
-  so a server's new or changed tools don't show up until the process restarts.
-  Discovery has its own one-hour cache on top of that.
+  doesn't change the tools of agents that are already running.
+- **Tool lists don't refresh:** a server's new or changed tools don't show up
+  until the process restarts or the server is reloaded with
+  `POST /mcp/servers/{name}/reload`.
 - **Slow first request:** the first `GET /mcp/servers/{name}` for a stdio
-  server starts the server process, for example `docker run`, and can take up
-  to `GEENII_MCP_INIT_TIMEOUT` seconds. It holds a threadpool worker while it
-  waits.
-- **Noisy logs:** `get_mcp_client_for_server()` logs a warning every time it
-  reuses a cached client.
-- **CLI closes cached clients:** the CLI commands `close()` the cached client
-  when they finish. That's fine for one-shot CLI runs, but don't copy the
-  pattern into long-lived code that shares the cache.
-- **Only the first content item:** `McpTool` maps only the first content item.
+  server starts the server process (for example `docker run`) and can take up
+  to `GEENII_MCP_INIT_TIMEOUT` seconds.
+- **Slow shutdown:** a discovery that is already running can't be cancelled,
+  so a server that is still starting can delay process exit until it finishes
+  or times out.
+- **Only the first content item:** an MCP tool called by an agent or through
+  `/tools/…/execute` returns only the first content item, if it is text.
   Images, multiple text parts and embedded resources are dropped. The `/mcp`
-  HTTP route returns them all.
+  tool call route returns them all.

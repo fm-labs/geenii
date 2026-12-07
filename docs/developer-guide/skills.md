@@ -19,16 +19,16 @@ my-skill/
 
 ```markdown
 ---
-name: fm4-skills
-description: Retrieve live track and show information from the FM4 radio station.
+name: weather
+description: Look up the current weather for a city.
 allowed-tools: python bash
-triggers: fm4, radio, track
+triggers: weather, forecast
 ---
 
-# FM4 skills
+# Weather
 
-Retrieve live FM4 data by running `scripts/fm4.py` from this skill's
-directory with the `python` tool.
+Get the current weather by running `scripts/weather.py <city>` from this
+skill's directory with the `python` tool.
 ```
 
 ### Argument-level tool filtering
@@ -103,20 +103,15 @@ registering a duplicate name raises an error.
    filters (e.g. `Bash(command:uname *)`), the tool is visible to the model
    but `ToolCallTask` enforces the argument restrictions at invocation time —
    calls that don't match any filter are rejected before execution.
+
 ### Scripts
 
-Scripts in a skill's `scripts/` directory are **not** exposed as tools at the
-moment. `register_skill_scripts()` (`geenii/skills.py`) can register each
-executable script as a `ScriptTool` named `{skill_name}__{script_stem}`
-(e.g. `fm4-skills__fm4`, see [tools.md](tools.md#tool-types)), but nothing
-calls it: the call in `FindBestSkillTask._activate_skills()` has been
-commented out since 2026-10-10. So a skill's instructions should tell the
-model to run its scripts with a regular tool such as `bash` or `python`, and
-the skill's `allowed-tools` must allow that tool.
+Scripts in a skill's `scripts/` directory are not exposed as tools. A skill's
+instructions tell the model to run them with a regular tool such as `bash` or
+`python`, and the skill's `allowed-tools` must allow that tool.
 
-Tools also don't get `SKILL_NAME` or `SKILL_DIR` environment variables any
-more; the code that set them is commented out in `ToolCallTask`. Tools get
-the agent's own variables and secrets instead (see
+Tools don't get the skill's directory as an environment variable; they get
+the agent's own variables and secrets (see
 [`geenii agents env`](../cli-reference/agents.md#env)). Instructions that
 refer to the skill's directory should spell out the path, which
 `geenii skills inspect <name>` shows.
@@ -144,7 +139,7 @@ geenii skills inspect <name>          # metadata; add --instructions for the bod
 geenii skills install <name> <source> # copy a skill into $GEENII_WORKING_DIR/.geenii/skills/<name>
 ```
 
-`skills install` currently supports only local sources in the form
-`file:///path/to/skill` (the README's URL install is not implemented yet).
+`skills install` supports only local sources in the form
+`file:///path/to/skill`.
 Since skill instructions are executed by an agent with shell access, only
 install skills from sources you trust.

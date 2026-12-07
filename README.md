@@ -50,7 +50,7 @@ geenii daemon start                  # process manager + scheduler + supervisor
 geenii daemon status                 # is it running, what does it host
 ```
 
-See the [Cheatsheet](docs/cheatsheet.md) for more commands.
+See the [Cheatsheet](docs/user-guide/cheatsheet.md) for more commands.
 See the [CLI reference](docs/cli-reference/index.md) for the full command tree.
 
 ## Docker
@@ -63,8 +63,8 @@ See the [Docker guide](docs/user-guide/docker.md).
 - [User Guide](docs/user-guide/) — installation, configuration, agents,
   scheduler, Docker
 - [CLI Reference](docs/cli-reference/index.md) — every command and option
-- [Developer Guide](docs/developer-guide/) — architecture, internals,
-  provider/tool APIs
+- [Developer Guide](docs/developer-guide/) — architecture, APIs and
+  extending geenii (providers, tools, agents)
 
 ## License
 

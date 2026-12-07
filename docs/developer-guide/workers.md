@@ -1,4 +1,4 @@
-# Workers — Internals
+# Workers
 
 A worker runs one agent unattended: it answers the agent's
 [mail](ibc.md#agent-mail) until it is stopped. This page covers the serve

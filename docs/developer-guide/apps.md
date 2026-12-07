@@ -18,7 +18,7 @@ A GeeApp is a thin wrapper around a directory of files plus a manifest that
 tells geenii how to run them. The registry discovers apps and reads (or
 infers) their manifests. The [geenii daemon](processes.md#the-geenii-daemon-geeniidaemon)
 holds the registry and runs apps as supervisor services; the `geenii apps`
-CLI talks to it.
+CLI talks to it (see the [CLI reference](../cli-reference/apps.md)).
 
 Port allocation is automatic (a random free port from 42000-44000) but can be
 overridden per app via the manifest `port` field or the `--port` CLI flag.
@@ -63,7 +63,6 @@ manifest are skipped (the latter with an error in the daemon log).
   "main": "index.html",
   "port": 9100,
   "env": {},
-  "sandbox": false,
   "autostart": false
 }
 ```
@@ -83,7 +82,7 @@ versions are strings; a number (e.g. `1`) is read as one, `null` is invalid.
 | `main`        | `null`      | Entry point file (auto-detected per type if omitted); the Dockerfile for `container`, the URL for `link` |
 | `port`        | `null`      | Preferred port (auto-allocated if omitted)           |
 | `env`         | `{}`        | Environment variables passed to the process          |
-| `sandbox`     | `false`     | Run inside Docker sandbox (not yet wired)            |
+| `sandbox`     | `false`     | Reserved; has no effect                              |
 | `python`      | `null`      | `python` apps: the interpreter for the app's virtualenv, as uv's `--python` takes it (`"3.12"`, `">=3.11"`); uv downloads it if needed |
 | `autostart`   | `false`     | Default for starting the app when the daemon starts or discovers it, once the app is enabled; the user's [app settings](#app-settings) override it |
 
@@ -112,9 +111,9 @@ The title of an inferred manifest comes from the directory name
 Use `geenii apps init <name>` or `geenii apps init-all` to write inferred
 manifests to disk.
 
-## Source code
+## Python API
 
-### `src/geenii/apps.py`
+All of it is in `geenii.apps`.
 
 **Enums:**
 
@@ -155,17 +154,6 @@ manifests to disk.
 - `write_manifest(app_dir, manifest)` — write `manifest.json` to disk
 - `read_app_settings()` / `save_app_settings(app_path, **fields)` — the
   user's app settings (see [App settings](#app-settings))
-
-### `src/geenii/daemon/host.py`
-
-`ProcessHost` holds the daemon's `AppRegistry` (`host.apps`) and registers
-the `apps.*` RPC methods. See [The daemon](#the-daemon).
-
-### `src/geenii/cli/apps_cli.py`
-
-Click command group registered as `geenii apps`. Every command except
-`init`/`init-all` calls the daemon through `DaemonClient`. See
-[CLI reference](../cli-reference/apps.md) for full usage.
 
 ## Launch behaviour by type
 
@@ -230,7 +218,7 @@ directory. No runtime needed.
 ### `container`
 
 Builds a Docker image from the app's Dockerfile and runs it, as one
-supervised process (`GeeApp._container_launch_command()`):
+supervised process:
 
 ```
 sh -c 'docker build -f "$1" -t "$2" "$3" && shift 3 && exec docker run "$@"' sh \
@@ -255,7 +243,6 @@ sh -c 'docker build -f "$1" -t "$2" "$3" && shift 3 && exec docker run "$@"' sh 
   nothing from the manifest or the path is parsed by the shell. The app path
   must not contain `$` (the supervisor expands variables in arguments).
 - Docker must be installed and its daemon reachable by the geenii daemon.
-  `sandbox` has no effect.
 
 Invalid settings (no port, bad image or env name, Dockerfile missing or
 outside the app directory) make the start fail with an error.
@@ -339,8 +326,8 @@ projects). Nothing is written into app directories.
 reads the settings, so the daemon reads them at start and on every rescan;
 there is no file watcher. `apps.set_enabled` and `apps.set_autostart`
 (`PUT /apps/{name}/enabled`, `PUT /apps/{name}/autostart`, `geenii apps
-enable|disable|autostart`, and the switches in the UI console's
-`#/console/configure/apps`) write the file with `save_app_settings()` and
+enable|disable|autostart`, and the switches in the web UI) write the file
+with `save_app_settings()` and
 update the daemon's copy of the app. Disabling a started app also stops it;
 otherwise they don't start or stop the app: autostart applies at the next
 daemon start.
@@ -348,8 +335,7 @@ daemon start.
 ### Adding an app by path
 
 An app directory outside the app directories can be added by its absolute
-path: `apps.add` (`POST /apps/add`, the **Add App** dialog in the UI
-console). The directory must exist and have a valid `manifest.json`; the
+path: `apps.add` (`POST /apps/add`, or **Add App** in the web UI). The directory must exist and have a valid `manifest.json`; the
 app is named after the manifest's `name` (scanned apps are named after
 their directory). `AppRegistry.add_app()` refuses a directory that is
 already known or a name that is taken, then saves
@@ -420,77 +406,16 @@ Every route except the reads (`GET /apps/`, `GET /apps/{name}` and its icon) ret
 and 503 when it can't be reached. Unknown apps are 404, and invalid params
 are 400 or 422.
 
-## UI
+### Opening an app from the web UI
 
-`geenii-ui/src/app/apps/` uses the HTTP API:
+The web UI opens a running app at
+`http://<API server host>:<port>/?_apptoken=…&_baseurl=<API base URL>`.
+`_baseurl` tells the app where the geenii API is. `_apptoken` is **not**
+authentication: the server doesn't issue or check app tokens.
 
-- `apps-api.ts` — types, the `useApps(poll = true)` / `useApp(name)` hooks
-  (polled every 5 s while the daemon runs; `useApps(false)` loads once),
-  `useAppAction()`, `useSetAppSetting()`, `useAppIconUrl(name)` (the
-  `/apps/{name}/icon` URL, for an `<img>`), `useOpenExternal()` (opens a URL
-  in the system browser in the desktop app, in a new tab in the web UI) and
-  `useAppUrl()`: a running app is reached at
-  `http://<API server host>:<port>/?_apptoken=geenii-app-token-for-<name>&_baseurl=<API base URL>`.
-  `_baseurl` tells the app where the geenii API is. `_apptoken` is a fixed
-  stub for testing: the server doesn't issue or check app tokens, so it is
-  **not** authentication
-- `apps-components.tsx` — status badge, start/stop/restart controls, log
-  viewer (polled every 2 s while open)
-- `#/` launcher, **Apps** tab (`launcher/launcher-apps.tsx`) — icon tiles
-  (the app's icon) of the enabled apps with a status dot, filtered by the launcher search.
-  Clicking a tile opens `#/apps/<name>`, starting the app first if it is
-  stopped; a hover button starts or stops it in place. The list is polled only
-  while the tab is shown. A **Manage your apps** link leads to the console
-  app settings
-- `#/apps` (`apps-page.tsx`, `apps-view.tsx`) — app cards with status,
-  controls and an **Open in browser** button (not linked in the navigation)
-- `#/apps/<name>` (`app-page.tsx`) — the app's icon and title, the running
-  app in an iframe (70% of the viewport height), an **Open in browser**
-  button, and its log and details
-- `#/console/configure/apps` (`console/components/apps-settings.tsx`) — tabs
-  **Installed** (enabled apps) and **Available** (disabled apps, with an
-  **Install** button = enable). Each card shows the status dot and badge,
-  the title (click opens `#/apps/<name>`) and the description; its settings
-  button opens a dialog with the app's info (name, type, version, path,
-  service, port, process, last exit), Start/Stop/Restart, the Autostart
-  switch and **Install**/**Uninstall** (uninstall = disable and stop; files
-  are never added or removed). A third tab, **Marketplace**
-  (`apps/marketplace-view.tsx`: app bundles from a catalog, a dummy view with
-  sample data in `apps/marketplace-catalog.json`; its Install button only
-  says installing isn't available yet; shown only with
-  `VITE_FEATURE_APPS_MARKETPLACE=true`); **Refresh**, **Rescan**
-  (`POST /apps/reload`) and **Add App**, a dialog with a form to add an app
-  directory by its path (`POST /apps/add`; the new app shows under
-  Available) and a note on copying apps into the app directories
+## Limitations
 
-The desktop app's CSP allows frames from `http://localhost:*` and
-`http://127.0.0.1:*` for this. `tauri-app-viewer.tsx` (static files through
-the `geenii://` scheme) is no longer used by the app page.
-
-## Current status
-
-| Area               | Status           | Notes                                             |
-|--------------------|------------------|---------------------------------------------------|
-| Models & registry  | Done             | `GeeAppManifest`, `GeeApp`, `AppRegistry`         |
-| CLI commands        | Done             | `list`, `info`, `start`, `stop`, `restart`, `logs`, `reload`, `init`, `init-all` |
-| Directory scanning | Done             | Multi-path discovery with auto-inference          |
-| Daemon integration | Done             | `AppRegistry` in the daemon, `apps.*` RPC methods  |
-| Process lifecycle  | Done             | Supervisor services `app-<name>`: restart, logs, status |
-| Sandbox mode       | Flag only        | `sandbox: true` in manifest, not wired to `sandbox.py` |
-| Container apps     | Done             | `type: container`: Docker build + run, see [`container`](#container) |
-| Link apps          | Experimental     | `type: link`: opens the URL in the daemon host's browser, see [`link`](#link-experimental) |
-| HTTP routes        | Done             | `/api/v1/apps`, see [HTTP API](#http-api)         |
-| UI                 | Done             | Launcher Apps tab, `#/apps/<name>`, console app settings, see [UI](#ui) |
-| Autostart          | Done             | Manifest `autostart`, see [Autostart](#autostart) |
-| Agent integration  | Not started      | Agents can't discover or interact with apps yet   |
-| App generation     | Specs only       | Prompt specs in `data/appbuilder/`, no pipeline   |
-
-## Future work
-
-- **Sandbox integration** — when `sandbox: true`, use `PythonSandbox` /
-  `NodeJsSandbox` from `sandbox.py` instead of bare subprocess
-- **Agent integration** — let agents discover, start, and generate apps
-- **App generation pipeline** — execute `data/appbuilder/` specs via LLM,
-  parse output, write files, create manifest
-- **Persistent logs** — app output is kept in the supervisor's in-memory
-  ring buffer only (last 400 lines); it is lost when the daemon stops
+- App output is kept in memory only (the last 400 lines) and is lost when the
+  daemon stops.
+- Apps can't be run in a sandbox; the manifest `sandbox` field has no effect.
+- An app removed from disk while running keeps running until it is stopped.

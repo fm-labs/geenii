@@ -11,8 +11,7 @@ but any message may contain them; nothing checks the role.
 
 ## The content part
 
-`WidgetContent` in `src/geenii/chat_models.py`, mirrored by `WidgetContent` in
-`geenii-ui/src/components/xchat/chat.types.ts`:
+`WidgetContent` in `geenii/chat_models.py`:
 
 | Field     | Type             | Meaning |
 |-----------|------------------|---------|
@@ -64,46 +63,33 @@ On the wire (the chat NDJSON stream and the history) the part is plain JSON:
  "text": "MCP servers: filesystem (7 tools), weather (2 tools)"}
 ```
 
-No server code sends widgets yet; the echo backend's demos are the only
-senders (see [Trying them out](#trying-them-out)).
+The web UI's offline echo backend can show a sample of every built-in widget;
+see [Trying them out](../ui-guide/widgets.md#trying-them-out).
 
-## How the UI renders a widget
+## How a UI shows a widget
 
-`WidgetPart` (`parts/widget-parts.tsx`) is the renderer for the `widget`
-content type:
+A UI looks the widget up by `name`:
 
-1. It looks `name` up in the widgets passed to `<ChatProvider widgets={…}>`,
-   then in the built-in `defaultWidgets` (`parts/widgets/index.ts`). So an app
-   can add widgets and override built-ins.
-2. A known widget is rendered with `{ data, part, message }`
-   (`WidgetRendererProps`); `data` is `null` when the part has none.
-3. An unknown widget renders `text` as markdown; without `text` it shows
-   `[widget: <name>]` and the data as JSON.
-4. If `heading` is set, it is shown as a small muted header above 2 or 3.
+- A known widget is drawn from `data`, with `heading` as a small header above
+  it.
+- An unknown widget shows `text` as markdown instead; without `text`, the
+  name and the data as JSON.
+- If a widget fails to render, for example on malformed data, the UI shows
+  the fallback `text` with a short note. The rest of the chat is not affected.
+- A system message that contains a widget is shown as a full-width card,
+  tinted by its `level`.
 
-Each widget is wrapped in an error boundary (`WidgetErrorBoundary`). If it
-throws while rendering, for example on malformed data, the message shows the
-fallback from step 3 with a note "Widget <name> could not be displayed", and
-the error is logged with `console.warn`. The rest of the chat is not affected.
-The boundary resets when the part changes, so a later update with valid data
-renders normally. Errors in event handlers, timers or async code (say, a click
-handler) are not caught by the boundary; widgets handle those themselves.
-
-**System messages with a widget** are rendered as full-width cards instead of
-the small centered notices used for plain text system messages
-(`chat-message.tsx`). The card is tinted by `level`; `warning` and `error`
-cards show the level icon, `info` cards show none.
+For how the geenii web UI does this, and how to add widgets to it, see
+[Widgets in the UI](../ui-guide/widgets.md).
 
 ## Built-in widgets
 
-All built-ins live in `geenii-ui/src/components/xchat/parts/widgets/` (paths
-below are relative to `geenii-ui/src/components/xchat/`), one file
-per widget, and need no extra dependencies. Every field of `data` is
+Every field of `data` is
 optional unless noted; `x = v` means the default is `v`. Missing data, or a
 field of the wrong type (say, `rows` that is not an array), renders an empty or
 "invalid" state. Malformed entries inside a list, such as a `null` row or step,
 are not checked; if they make the widget throw, the error boundary shows the
-fallback instead (see [How the UI renders a widget](#how-the-ui-renders-a-widget)).
+fallback instead (see [How a UI shows a widget](#how-a-ui-shows-a-widget)).
 
 ### Data
 
@@ -167,8 +153,8 @@ fallback instead (see [How the UI renders a widget](#how-the-ui-renders-a-widget
 | `geenii.grid` | `{ columns? = 2, min_width? = 200, items: [{ widget?, text?, wide? }] }` | Nested widgets side by side, e.g. a dashboard of gauges. At most `columns` (1–4) per row, fewer when a column would get narrower than `min_width` px, down to one column on narrow screens. `wide` items take a whole row; `text` cells are markdown in a bordered box |
 | `geenii.accordion` | `{ sections: [{ title, badge?, open?, widget?, text? }], multiple? = true }` | Collapsible sections holding a nested widget or markdown. `open` sections start expanded; `badge` is a small pill next to the title (e.g. "2 errors"). With `multiple: false`, opening a section closes the others. Closed sections are not mounted |
 
-All three render their children with `ChildContent` (`widgets/child-content.tsx`): a nested `widget` goes through
-`WidgetPart` like a top-level one; otherwise `text` is shown as markdown. Use it for your own layout widgets too.
+Nested widgets are shown exactly like top-level ones (lookup, heading,
+fallback); otherwise a cell's `text` is shown as markdown.
 
 ### Replies
 
@@ -205,7 +191,7 @@ has asked the OS for reduced motion.
 
 | Name | `data` | Notes |
 |---|---|---|
-| `geenii.dev.errorboundarytest` | `{ message? = Widget crashed on purpose, delay? = 0 }` | Throws while rendering, to see the [error boundary](#how-the-ui-renders-a-widget) at work: the message shows the fallback `text` and a note. With `delay` (ms) it first renders a countdown and crashes on a later re-render |
+| `geenii.dev.errorboundarytest` | `{ message? = Widget crashed on purpose, delay? = 0 }` | Throws while rendering, to see the [fallback on errors](#how-a-ui-shows-a-widget) at work: the message shows the fallback `text` and a note. With `delay` (ms) it first renders a countdown and crashes on a later re-render |
 
 ## Security
 
@@ -230,84 +216,15 @@ treat it as untrusted:
   (`POST host/path`) under the button, sends no cookies
   (`credentials: 'omit'`) and times out after 15 s. Use `confirm` for anything
   with side effects.
-- **Desktop app (Tauri):** the CSP in `geenii-ui/src-tauri/tauri.conf.json`
-  limits what widgets can reach. `frame-src` only allows the app and the
-  geenii server, so `geenii.iframe` cannot show external pages there (its
-  "Open" button still works). `connect-src` allows `https:` and the geenii
-  server, so `geenii.postbutton` cannot post to other plain `http:` hosts.
+- **Desktop app:** its content security policy only allows frames from the
+  app and the geenii server, so `geenii.iframe` cannot show external pages
+  there (its "Open" button still works), and `geenii.postbutton` can only post
+  to `https:` hosts and the geenii server (see
+  [Desktop app](../ui-guide/widgets.md#desktop-app-tauri)).
 
-## Adding a widget
+## Custom widgets
 
-### In an app (custom widgets)
-
-Pass a map of name → component to the provider. The map is added to the
-built-ins and wins over them:
-
-```tsx
-import { ChatProvider, WidgetRendererProps } from '@/components/xchat'
-
-type WeatherData = { city: string; temp: number }
-
-const WeatherWidget = ({ data }: WidgetRendererProps<WeatherData | null>) => (
-  <div className={'rounded-md border px-3 py-2'}>
-    {data?.city ?? '?'}: {data?.temp ?? '–'} °C
-  </div>
-)
-
-// defined once, outside the component: a new object on every render re-renders all messages
-const widgets = { 'acme.weather': WeatherWidget }
-
-<ChatProvider backend={backend} widgets={widgets}>…</ChatProvider>
-```
-
-A widget gets `data` (typed by you, but not validated: it is whatever the
-server sent, or `null`), the whole `part` (`name`, `heading`, `text`) and the
-`message` it belongs to. `useChatWidgets()` returns the provider's map.
-
-### As a built-in
-
-1. Add `parts/widgets/<name>.tsx` exporting `<Name>Widget`. Start the file
-   with a doc comment naming the widget and its `data` shape, like the others.
-2. Register it in `parts/widgets/index.ts`: import, export, and an entry in
-   `defaultWidgets` (`'geenii.<name>': <Name>Widget`).
-3. Add a sample to `sampleWidgetMessages()` in
-   `components/xchat/backends/echo-examples.ts`, so `/widgets` shows it.
-4. Add it to the reference above.
-
-Conventions the built-ins follow:
-
-- **Be defensive about `data`.** Check arrays with `Array.isArray`, give every
-  field a default, and render an empty or "invalid" state instead of throwing.
-  The error boundary is a safety net, not the plan: it replaces the whole
-  widget with its fallback.
-- **No new dependencies.** Plain React, Tailwind, SVG/canvas, lucide icons and
-  the shadcn components in `components/ui/`.
-- **Use theme tokens** (`text-muted-foreground`, `bg-muted`, `border`,
-  `text-destructive`, `--chart-*`) so the widget works in light and dark mode.
-  The easter eggs' fixed retro colors are the exception.
-- **Keep it bounded.** Long content scrolls inside the widget (`max-h-96
-  overflow-auto`) rather than growing the chat.
-- **Clean up.** Clear timers and cancel animation frames and requests on
-  unmount. Shared helpers: `useNow` (1 s clock), `useReducedMotion`,
-  `CopyButton`, `safeUrl` (http(s)-only url check), `useChatReply` (send a
-  reply, busy and answered state).
-- **Nothing happens without a click.** Widgets that load remote content or
-  send requests wait for the user unless the sender opts in (`trusted`).
-
-## Trying them out
-
-The offline echo backend (`backends/echo-backend.ts`) sends widgets as system
-messages:
-
-- `/widgets` streams one sample per built-in widget, plus an unknown widget
-  that shows its fallback text, grouped like the reference above. Each group
-  starts with a small system text message naming the group and its widgets.
-  `/example` includes them too.
-- Hidden commands, not listed in the command menu: `/matrix`, `/boot`
-  (terminal), `/snake`, `/fortune`, `/dice`, and `/crash` (an
-  error-boundary test widget that crashes after 3 s).
-
-The samples are in `sampleWidgetMessages()` (built with a `group(title, …)`
-helper that adds the separator) and `sampleEasterEggs()` in
-`backends/echo-examples.ts`. The `geenii.iframe` and `geenii.postbutton`
-samples need network access (wikipedia.org, example.com, httpbin.org).
+Any name outside `geenii.*` can be used for your own widgets, for example
+`acme.weather`. Send it like a built-in; a UI that has no renderer for it shows
+the fallback `text`. To render it in the geenii web UI, register a component
+for it: see [Adding a widget](../ui-guide/widgets.md#adding-a-widget).

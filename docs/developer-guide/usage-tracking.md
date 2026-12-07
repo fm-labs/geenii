@@ -1,10 +1,10 @@
 # Usage Tracking
 
 Geenii records token usage for **chat and text completions** in an
-append-only JSONL log. There is no database, no cost calculation, no limit or
-quota, and no HTTP endpoint. The only reader is the agents' `/usage` command.
-
-This page describes the current implementation, including its gaps.
+append-only JSONL log. It is read by the agents' `/usage` command (one
+conversation) and by the usage statistics endpoint `GET /api/v1/stats/usage`
+(all conversations, per day). There is no cost calculation and no limit or
+quota.
 
 ## Overview
 
@@ -14,12 +14,11 @@ provider.generate_completion()
         │
 geenii.ai.generate_chat_completion()     the only two places usage is recorded
 geenii.ai.generate_completion()
-        ├─ _ai_log("completion.request" / "completion.response" / "completion.error")
-        │                                                          → logs/ai-YYYY-MM-DD.log  (chat only, plus errors)
-        └─ _ai_usage_log(provider, model, context_id, usage,       → logs/ai-usage-YYYY-MM.log
-                         source=…, task=…, error=…)
+        ├─ request / response / error      → logs/ai-YYYY-MM-DD.log  (chat only, plus errors)
+        └─ one usage line                  → logs/ai-usage-YYYY-MM.log
         │
-/usage agent command                      scans ai-usage-*.log for the conversation's context id
+        ├─ /usage agent command           scans ai-usage-*.log for the conversation's context id
+        └─ GET /api/v1/stats/usage        aggregates ai-usage-*.log per day (geenii/usage_stats.py)
 ```
 
 ## 1. Providers report usage
@@ -57,11 +56,10 @@ loose key in a dict.
 
 | Provider | Fields set | Chat | Text | Notes |
 |---|---|---|---|---|
-| `anthropic` | tokens, cache tokens | yes | — | Anthropic reports the uncached input as `input_tokens` and cache writes and reads separately; `_usage_from_result` sums them into `input_tokens`. Text completions are not implemented, so they always fail (and are logged as failed) |
-| `openai` | tokens, cache reads | yes | yes | Responses API `usage` (`_usage_from_result`); `None` if the result has none. OpenAI's `input_tokens` already includes cached input; `input_tokens_details.cached_tokens` becomes `cache_read_input_tokens`. OpenAI does not report cache writes |
-| `ollama` | tokens (`prompt_eval_count`, `eval_count`), durations | yes | yes | `_usage_from_result`, shared by chat and text. Missing or `null` counts (e.g. a cached prompt) count as 0 |
+| `anthropic` | tokens, cache tokens | yes | — | Anthropic reports the uncached input as `input_tokens` and cache writes and reads separately; geenii sums them into `input_tokens`. Text completions are not supported, so they always fail (and are logged as failed) |
+| `openai` | tokens, cache reads | yes | yes | Responses API `usage`; `None` if the result has none. OpenAI's `input_tokens` already includes cached input; `input_tokens_details.cached_tokens` becomes `cache_read_input_tokens`. OpenAI does not report cache writes |
+| `ollama` | tokens (`prompt_eval_count`, `eval_count`), durations | yes | yes | Missing or `null` counts (e.g. a cached prompt) count as 0 |
 | `fake` | `input_tokens=10`, `output_tokens=20` (total 30) | yes | yes | Fixed values, for tests |
-| `geenii` | — | — | — | Both raise `NotImplementedError` |
 
 In API responses (`/ai/completion`, `/ai/chat/completion`) `usage` is the
 full object, with unset fields as `null`.
@@ -80,13 +78,12 @@ pass them explicitly (see [section 3](#3-what-gets-recorded)).
 1. Sets a `context_id` on the request if it has none (`uuid4`). This happens
    before anything can fail, so failed calls are attributed too. It also
    copies the id to the response.
-2. Appends the full request and response to `ai-YYYY-MM-DD.log` (`_ai_log`).
+2. Appends the full request and response to `ai-YYYY-MM-DD.log`.
    The response includes `usage` and the raw `model_result`.
-3. Appends one usage line to `ai-usage-YYYY-MM.log` (`_ai_usage_log`).
+3. Appends one usage line to `ai-usage-YYYY-MM.log`.
 4. On any exception (an invalid model id, an unknown provider, a provider
    error), it writes a `completion.error` entry and a usage line with
-   `usage: {}` and an `error` (`_log_failed_call`), then **re-raises** the
-   original exception.
+   `usage: {}` and an `error`, then **re-raises** the original exception.
 
 **`generate_completion(model, prompt, stream, *, source, task, **kwargs)`:**
 the same, except:
@@ -95,11 +92,10 @@ the same, except:
   `/usage` never counts text completions.
 - Successful requests and responses are not written to the daily log (only
   errors are).
-- On failure it **returns** a `CompletionErrorResponse`, as before, instead of
-  raising.
+- On failure it **returns** a `CompletionErrorResponse` instead of raising.
 
-**Logging never breaks a call.** `_ai_log` and `_ai_usage_log` catch every
-exception while writing and print it instead. A full disk or a read-only
+**Logging never breaks a call.** Errors while writing either log are caught
+and printed. A full disk or a read-only
 cache dir therefore neither turns a successful completion into an error nor
 replaces the original error of a failed one.
 
@@ -145,7 +141,7 @@ A failed call:
 | `task` | What the call was for (see the table below); `null` if the caller passed none |
 | `usage` | `Usage.model_dump(exclude_none=True)`: only the fields the provider set, so the keys still differ per provider. `{}` if there was no usage or the call failed. Read it back with `Usage.from_log_entry(line)` (not `model_validate`), which converts older versions |
 | `usage_version` | The convention of `usage` (`USAGE_VERSION` in `datamodels.py`, currently `2`); missing means version 1, see below |
-| `error` | `null` on success. For a failed call: `"<ExceptionType>: <message>"` on one line, at most 500 characters (`_error_text`) |
+| `error` | `null` on success. For a failed call: `"<ExceptionType>: <message>"` on one line, at most 500 characters |
 
 **Usage versions.** Version 2 (all current lines) follows the normalised
 convention above. In version 1 lines (no `usage_version`), Anthropic's
@@ -155,16 +151,15 @@ convention above. In version 1 lines (no `usage_version`), Anthropic's
 `Usage` field means, bump `USAGE_VERSION` and convert the older lines in
 `from_log_entry`.
 
-Lines written before `source`, `task` and `error` were added do not have these keys.
-Readers should treat a missing key like `null`. Those older lines also have
-**local** timestamps without an offset, and their files are named after the
-local month. A reader that compares times should treat a timestamp without an
-offset as local time (`datetime.fromisoformat(ts).astimezone()`).
+Older lines may lack the `source`, `task` and `error` keys; treat a missing
+key like `null`. Those older lines also have **local** timestamps without an
+offset, and their files are named after the local month. A reader that
+compares times should treat a timestamp without an offset as local time
+(`datetime.fromisoformat(ts).astimezone()`).
 
-Lines are written with a plain `open(…, "a")` (`utils/json_util.append_jsonl`)
-without a lock. Each line is a single small write, so concurrent writers
-(several chat turns, server and CLI) do not interleave in practice. Readers
-should still skip lines that are not valid JSON.
+Lines are appended without a lock. Each line is a single small write, so
+concurrent writers (several chat turns, server and CLI) do not interleave in
+practice. Readers should still skip lines that are not valid JSON.
 
 ## 3. What gets recorded
 
@@ -173,7 +168,6 @@ should still skip lines that are not valid JSON.
 | `LLMTask`: agent turns, including each follow-up call after tool results | yes | the agent's `context_id` | `agent:<name>` | `llm` |
 | `FindBestSkillTask`: skill selection, only with 2 or more skills and no trigger match | yes | the agent's `context_id` | `agent:<name>` | `skill_select` |
 | `FindBestAgentTask` (`RoutingAgent`) | yes | the agent's `context_id` | `agent:<name>` | `agent_select` |
-| `ToolFilterTask` (currently unused) | yes | the agent's `context_id` | `agent:<name>` | `tool_filter` |
 | `MemoryCompactionTask` (`/compact` summary) | yes | the context being compacted, i.e. the id *before* the rotation to `-<n>` | `agent:<name>` | `compact` |
 | `POST /api/v1/ai/chat/completion` | yes | the request's `context_id`, or a new hex id | `api` | `chat_completion` |
 | `POST /api/v1/ai/completion` (text) | yes | `null` | `api` | `completion` |
@@ -183,20 +177,18 @@ should still skip lines that are not valid JSON.
 | Image, speech, transcription | **no** | — | — | — |
 | Failed calls of any caller above | yes, with `error` and `usage: {}` | as for that caller | as for that caller | as for that caller |
 
-`agent:<name>` comes from `_usage_source()` in `agent/tasks.py`.
-`tests/geenii/test_task_context_id.py` checks the `context_id`, `source` and
-`task` of every agent task. A new caller of `generate_chat_completion` or
-`generate_completion` should pass both `source` and `task`.
+A new caller of `generate_chat_completion` or `generate_completion` should
+pass both `source` and `task`. A new agent task should make its model calls
+through the same helper as the built-in tasks (see
+[agents.md](agents.md#usage)), so they are tagged and counted.
 
 Agent context ids: `BaseAgent` defaults to `uuid7().hex`. `/chats` sessions
-use the session id. `/compact` moves the agent to `<context_id>-<n>`
-(`MemoryCompactionTask._next_generation`), so one conversation can span
-several ids.
+use the session id. `/compact` moves the agent to `<context_id>-<n>`, so one
+conversation can span several ids.
 
 ## 4. Reading usage: `/usage`
 
-The agent command `/usage` (`report_usage` in
-`geenii/agent/info_commands.py`, see [agents.md](agents.md#info-commands)):
+The agent command `/usage` (see [agents.md](agents.md#info-commands)):
 
 1. Strips any `-<n>` compaction suffixes from the agent's `context_id` to get
    the root id.
@@ -237,8 +229,7 @@ Limitations:
 message. The rule is the same as in [messages.md](messages.md#modelmessage-geeniidatamodelspy):
 only the first message of each response carries it. It is stored in the
 conversation memory and streamed to `/chats` clients (`usage` on the
-`message` of a `message` event; typed as `Usage` in
-`geenii-ui/src/components/xchat/chat.types.ts`).
+`message` of a `message` event).
 
 This is a second, per-conversation copy of the numbers. The usage log stays
 the source for totals across conversations, and for calls that create no
@@ -250,8 +241,7 @@ before this field existed have `usage: null`.
 ## 6. Usage on the agent
 
 `BaseAgent.usage` and `BaseAgent.model_calls` count every successful model
-call the agent instance makes. All agent tasks go through `_complete()` in
-`agent/tasks.py`, which calls `record_usage()`. A handoff adds the
+call the agent instance makes. A handoff adds the
 sub-agent's totals, so unlike `/usage` these counters include handoffs.
 They live in memory only, starting at 0 when the agent is created, and `/self`
 shows them. See [agents.md](agents.md#usage).
@@ -262,25 +252,19 @@ shows them. See [agents.md](agents.md#usage).
 | `ModelMessage.usage` | one model call | with the conversation | only calls that produced a message |
 | `Agent.usage` | one agent instance | no | all of the agent's calls, plus handoffs |
 
-## Not implemented
+## 7. Usage statistics
 
-- **Costs:** there is no price table, and tokens are never turned into money.
-- **Aggregation:** the log has the data to split usage per agent (`source`),
-  purpose (`task`), model and day, but nothing reads it across
-  conversations, and there is no API or UI. The web UI shows no usage; the
-  `usage` fields in `geenii-ui/src/api/openai.types.ts` are unused type
-  declarations.
+`GET /api/v1/stats/usage` (see [server.md](server.md#endpoints)) aggregates
+the usage log over a range of local days: totals, a daily series, calls per
+hour of day, and breakdowns by provider, model, source and task. In Python,
+`geenii.usage_stats.usage_stats(start, end)` returns the same data. The
+aggregates of each log file are cached in `$GEENII_CACHE_DIR/stats/`.
+
+## Limitations
+
+- **Costs:** there is no price table; tokens are never turned into money.
 - **Retention:** the log files are never rotated or pruned.
 - **Limits:** no budgets, quotas or rate limits.
-- **Streaming:** the providers do not stream, so usage is only known when the
-  call finishes.
+- **Streaming:** usage is only known when a call finishes.
 - **Media:** image, speech and transcription calls are not logged.
-
-## Improvement ideas
-
-1. If usage is ever shown in the UI, add an aggregation endpoint
-   (`GET /api/v1/ai/usage?source=agent:<name>&from=…&group_by=task`) instead of
-   reading the logs in several places. It should read lines with
-   `Usage.from_log_entry`.
-2. A handoff could tag the sub-agent's calls with the parent's conversation,
-   so that `/usage` can include them.
+- **Handoffs:** `/usage` doesn't include the calls of agents handed off to.

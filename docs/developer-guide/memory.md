@@ -30,7 +30,7 @@ message storage to a `ChatMemory` instance — there is no separate
 
 ### Automatic initialisation
 
-When no `memory` argument is passed to the agent constructor, `__init_memory()`
+When no `memory` argument is passed to the agent constructor, the agent
 selects a backend based on the `GEENII_MEMORY_ENGINE` config value
 (from `geenii/config.py`):
 
@@ -61,7 +61,7 @@ Inside `LLMTask` (`geenii/agent/tasks.py`):
 `LLMTask` slices the last N messages when building the completion request:
 
 ```python
-MAX_MESSAGE_HISTORY = 20
+MAX_MESSAGE_HISTORY = 30
 
 input_messages = list(self.agent.message_history[-MAX_MESSAGE_HISTORY:])
 ```
@@ -73,7 +73,7 @@ follow-up completion.
 
 | Constant | Value | Location | Purpose |
 |---|---|---|---|
-| `MAX_MESSAGE_HISTORY` | 20 | `LLMTask` | Max messages sent as context |
+| `MAX_MESSAGE_HISTORY` | 30 | `LLMTask` | Max messages sent as context |
 | `MAX_TOOL_CALLS` | 10 | `LLMTask` | Max tool calls per single task |
 | `MAX_RECURSION` | 10 | `LLMTask` | Max recursive tool-call rounds |
 | `MAX_TASKS` | 15 | `BaseAgent` | Max tasks processed per prompt |
@@ -88,15 +88,15 @@ Defined in `geenii/memory.py`.
 
 ```python
 class ChatMemory(abc.ABC):
-    _messages: list[ModelMessage]
-
-    def append(message)   # adds to list + calls _insert()
-    def clear()           # empties list + calls _write()
+    def append(message)   # adds to the list + calls _insert()
+    def clear()           # empties the list + calls _write()
     def _insert(message)  # abstract — persist one message
     def _write()          # abstract — rewrite all messages
 ```
 
-Supports `__iter__` and `__aiter__`.
+Supports `__iter__` and `__aiter__`. To write a backend of your own,
+subclass `ChatMemory`, implement `_insert()` and `_write()`, and pass an
+instance as the agent's `memory`.
 
 ### Backends
 
@@ -112,7 +112,6 @@ is not needed or `GEENII_MEMORY_ENGINE` is unset/unrecognised.
   each line via `ModelMessage.model_validate()`.
 - `_insert()`: opens the file in **append** mode and writes one JSON line.
 - `_write()`: rewrites the entire file from the in-memory list.
-- Tested in `tests/geenii/test_memory.py`.
 
 #### `SqliteChatMemory`
 
@@ -121,16 +120,10 @@ is not needed or `GEENII_MEMORY_ENGINE` is unset/unrecognised.
 - `_insert()`: inserts a single row.
 - `_write()`: deletes all rows and re-inserts from the in-memory list.
 
-## CLI chat memory
-
-The CLI chat command (`geenii/cli/ai_cli.py`) uses its own ad-hoc
-`List[ModelMessage]` that grows without limit for the duration of the CLI
-session. It does not use `ChatMemory` or the agent memory system.
-
 ## Agent event logging (not memory)
 
-`_agent_log()` in `base_agent.py` writes structured JSONL logs to
-`$GEENII_CACHE_DIR/logs/<agent>-<date>.log`. These capture events (prompts, task
+Agents also write structured JSONL logs to
+`$GEENII_CACHE_DIR/logs/<agent>-<date>.log` (see [logging.md](logging.md)). These capture events (prompts, task
 executions, results) for observability but are not loaded back as
 conversation context.
 
@@ -144,8 +137,8 @@ When the conversation history grows too large, `MemoryCompactionTask`
    handover summary (goals, decisions, facts, task state, open issues).
 3. Derives a new `context_id` by appending a generation counter
    (`<original_id>-1`, then `<original_id>-2`, etc.).
-4. Creates a **new** memory instance (via `agent._create_memory()`) keyed
-   to the new `context_id`.
+4. Creates a **new** memory instance, with the same backend, keyed to the
+   new `context_id`.
 5. Seeds the new memory with a single assistant message containing the
    summary, prefixed with `[Handover summary from context <old_id>]`.
 6. Swaps `agent.context_id` and `agent.memory` to the new instances.
@@ -153,18 +146,12 @@ When the conversation history grows too large, `MemoryCompactionTask`
 The old memory file/database is left on disk for auditability. Subsequent
 messages are written to the new memory only.
 
-The task can be enqueued manually or (in future) triggered automatically
-when the history exceeds a threshold.
+The task is not triggered automatically; enqueue it yourself when the
+history grows too large.
 
-## Known gaps
+## Limitations
 
-1. **Tool results not always in history** — `ToolCallTask` has the
-   `add_to_history()` call commented out for tool results.
-2. **No token-aware truncation** — the hard cap of 20 messages ignores
-   message size.
-3. **No automatic compaction trigger** — `MemoryCompactionTask` exists but
-   must be enqueued manually; there is no threshold-based auto-trigger yet.
-4. **No cross-agent context transfer** — `HandoffTask` has a commented-out
-   line for copying history to a sub-agent.
-5. **Constants not configurable** — `MAX_MESSAGE_HISTORY` and related limits
-   are hardcoded.
+- Only the last 30 messages are sent to the model, whatever their size.
+- Compaction is manual: nothing triggers `MemoryCompactionTask` on its own.
+- A handoff to another agent doesn't pass the conversation history along.
+- The limits above are constants in the code; there is no setting for them.
