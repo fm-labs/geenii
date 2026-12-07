@@ -70,7 +70,7 @@ DEFAULT_COMPLETION_MODEL = _envvar("GEENII_DEFAULT_COMPLETION_MODEL", "ollama:ge
 # DEFAULT_IMAGE_GENERATION_MODEL="stable-diffusion:stable-diffusion:latest" # need GPU
 DEFAULT_IMAGE_GENERATION_MODEL = _envvar("GEENII_DEFAULT_IMAGE_GENERATION_MODEL", "openai:dall-e-2")
 # Audio generation / Text-to-Speech
-DEFAULT_AUDIO_GENERATION_MODEL = _envvar("GEENII_DEFAULT_IMAGE_GENERATION_MODEL", "hf:llama-2:latest")
+DEFAULT_AUDIO_GENERATION_MODEL = _envvar("GEENII_DEFAULT_AUDIO_GENERATION_MODEL", "hf:llama-2:latest")
 # Audio transcription / Speech-to-Text
 # DEFAULT_AUDIO_TRANSCRIPTION_MODEL="whisper:whisper-1:latest"
 DEFAULT_AUDIO_TRANSCRIPTION_MODEL = _envvar("GEENII_DEFAULT_AUDIO_TRANSCRIPTION_MODEL", "openai:whisper-1")
