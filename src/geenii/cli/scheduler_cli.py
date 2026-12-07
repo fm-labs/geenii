@@ -205,6 +205,7 @@ def list_tasks(config):
 )
 @click.option(
     "--config",
+    "-c",
     default=DEFAULT_CONFIG_PATH,
     help="Path to scheduler config JSON file.",
     show_default=True,
@@ -212,13 +213,15 @@ def list_tasks(config):
 def add_task(name, cmd, interval, env, disabled, timeout, allow_overlap, config):
     """Add a task to the scheduler config.
 
-    NAME is the task identifier. CMD is the command to run (remaining arguments).
+    NAME is the task identifier. CMD is the command to run (remaining arguments);
+    put `--` before it when it has options of its own, e.g. `sh -c '...'`.
     A running daemon that uses this config picks up the change immediately.
 
     \b
     Examples:
       geenii scheduler add cleanup echo cleanup --interval 'cron:0 * * * *'
       geenii scheduler add oneshot echo done --interval 'at:2026-07-21T18:00:00Z'
+      geenii scheduler add backup -i 'cron:0 3 * * *' -- sh -c 'tar czf /tmp/b.tgz ~/notes'
     """
     try:
         parse_interval(interval)
@@ -271,6 +274,7 @@ def add_task(name, cmd, interval, env, disabled, timeout, allow_overlap, config)
 @click.argument("name")
 @click.option(
     "--config",
+    "-c",
     default=DEFAULT_CONFIG_PATH,
     help="Path to scheduler config JSON file.",
     show_default=True,
