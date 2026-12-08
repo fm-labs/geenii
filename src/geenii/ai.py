@@ -61,14 +61,13 @@ def enumerate_providers() -> list[AIProviderInfo]:
     for provider_name in SUPPORTED_PROVIDERS:
         try:
             ai_provider = get_ai_provider(provider_name)
-            configured = ai_provider.is_configured()
-            providers.append(AIProviderInfo(name=provider_name, configured=configured))
+            providers.append(ai_provider.info())
         except Exception as e:
             print(f"Error initializing provider '{provider_name}': {e!s}")
     return providers
 
 
-@cached(ttl=3600)
+@cached(ttl=3600*24)
 def enumerate_models() -> list[AIModelInfo]:
     """
     Enumerate all available models from all providers.

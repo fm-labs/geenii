@@ -20,6 +20,7 @@ from geenii.datamodels import (
     CompletionResponse,
     ImageGenerationApiResponse,
     Usage,
+    AIProviderInfo,
 )
 from geenii.provider.interfaces import (
     AIAudioTranscriptionProvider,
@@ -102,6 +103,9 @@ class OpenAIProvider(
     def is_configured(self) -> bool:
         return config.OPENAI_API_KEY is not None and len(config.OPENAI_API_KEY) > 0
 
+    def info(self) -> AIProviderInfo:
+        return AIProviderInfo(name=self.name, configured=self.is_configured(), default_model=self.DEFAULT_MODEL)
+    
     def get_capabilities(self) -> list[str]:
         return ["completion", "chat_completion", "tool_calling", "image_generation"]
 

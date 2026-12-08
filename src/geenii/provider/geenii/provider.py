@@ -3,6 +3,7 @@ from geenii.datamodels import (
     ChatCompletionRequest,
     ChatCompletionResponse,
     CompletionResponse,
+    AIProviderInfo,
 )
 from geenii.provider.interfaces import (
     AIChatCompletionProvider,
@@ -18,6 +19,9 @@ class GeeniiProvider(AIProvider, AICompletionProvider, AIChatCompletionProvider)
     def is_configured(self) -> bool:
         return True
 
+    def info(self) -> AIProviderInfo:
+        return AIProviderInfo(name=self.name, configured=False, default_model="latest")
+    
     def get_capabilities(self) -> list[str]:
         return []
 

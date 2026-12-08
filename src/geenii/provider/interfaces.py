@@ -9,6 +9,7 @@ from geenii.datamodels import (
     ChatCompletionResponse,
     CompletionResponse,
     ImageGenerationApiResponse,
+    AIProviderInfo,
 )
 
 
@@ -27,6 +28,10 @@ class AIProvider(abc.ABC):
     @abc.abstractmethod
     def is_configured(self) -> bool:
         """Return True if this AI provider is properly configured and ready to use"""
+
+    @abc.abstractmethod
+    def info(self) -> AIProviderInfo:
+        """Return the self-description of the provider"""
 
     @abc.abstractmethod
     def get_capabilities(self) -> list[str]:

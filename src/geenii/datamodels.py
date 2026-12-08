@@ -11,6 +11,7 @@ from geenii.chat_models import ContentPart, TextContent
 class AIProviderInfo(pydantic.BaseModel):
     name: str
     configured: bool = False
+    default_model: str | None = None
     # description: str | None = None
     # website: str | None = None
     # models: List[str] | None = pydantic.Field(default_factory=list)

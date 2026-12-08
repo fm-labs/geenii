@@ -61,17 +61,27 @@ def init_global_agent_registry(registry: AgentRegistry | None = None, projects: 
     # when reloading, forget the project agents: their file may be gone, or their project no longer trusted
     for name in [name for name, spec in registry._specs.items() if spec.scope == "project"]:
         del registry._specs[name]
-    # default
-    registry._specs.update(
-        {
-            "default": AgentSpec(
-                name="default",
-                model=DEFAULT_COMPLETION_MODEL,
-                class_name="geenii.agents.RoutingAgent",
+
+    ai_providers = enumerate_providers()
+    for ai_provider in ai_providers:
+        if ai_provider.configured:
+            registry._specs[ai_provider.name] = AgentSpec(
+                name=ai_provider.name,
+                model=f"{ai_provider.name}:{ai_provider.default_model}",
                 scope="global",
             )
-        }
-    )
+
+    # DEFAULT AGENTS
+    # registry._specs.update(
+    #     {
+    #         "default": AgentSpec(
+    #             name="default",
+    #             model=DEFAULT_COMPLETION_MODEL,
+    #             class_name="geenii.agents.RoutingAgent",
+    #             scope="global",
+    #         )
+    #     }
+    # )
     # routing
     # registry._agent_configs.update(
     #     {
@@ -84,29 +94,31 @@ def init_global_agent_registry(registry: AgentRegistry | None = None, projects: 
     #     }
     # )
     # chatgpt
-    registry._specs.update({"chatgpt": AgentSpec(name="chatgpt", model="openai:gpt-4o-mini", scope="global")})
+    #registry._specs.update({"chatgpt": AgentSpec(name="chatgpt", model="openai:gpt-4o-mini", scope="global")})
     # claude
-    registry._specs.update({"claude": AgentSpec(name="claude", model="anthropic:claude-opus-4-6", scope="global")})
+    #registry._specs.update({"claude": AgentSpec(name="claude", model="anthropic:claude-opus-4-6", scope="global")})
     # deepseek
     #registry._agent_configs.update({"deepseek": AgentSpec(name="deepseek", model="ollama:deepseek:v1", scope="global")})
 
+    ## LOCAL AGENTS
+    for agent_dir, scope in set(agent_paths()):
+        registry.load_from_directory(agent_dir, scope=scope)
+
+    ## PROJECT AGENTS
     # the default agent of each trusted project; agent md files with the same name take precedence
     if projects:
         for spec in map(default_agent_spec, list_projects()):
             if spec is not None:
                 registry._specs[spec.name] = spec
-
-    for agent_dir, scope in set(agent_paths()):
-        registry.load_from_directory(agent_dir, scope=scope)
-
-    # agents added by plugins; agent md files with the same name take precedence
-    registry._specs.update(plugin_agents())
-
     # also load from all registered projects that are trusted
     if projects:
         for project_dir in project_paths(trusted_only=True):
             logger.info(f"Loading project '{project_dir}'")
             registry.load_from_directory(os.path.join(project_dir, ".geenii", "agents"), scope="project")
+
+    ## PLUGIN AGENTS
+    # agents added by plugins; agent md files with the same name take precedence
+    registry._specs.update(plugin_agents())
 
     return registry
 

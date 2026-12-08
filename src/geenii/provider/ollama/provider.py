@@ -23,6 +23,7 @@ from geenii.datamodels import (
     CompletionResponse,
     ModelMessage,
     Usage,
+    AIProviderInfo,
 )
 from geenii.provider.interfaces import (
     AIChatCompletionProvider,
@@ -84,6 +85,9 @@ class OllamaAIProvider(AIProvider, AICompletionProvider, AIChatCompletionProvide
     def is_configured(self) -> bool:
         return config.OLLAMA_HOST is not None
 
+    def info(self) -> AIProviderInfo:
+        return AIProviderInfo(name=self.name, configured=self.is_configured(), default_model=self.DEFAULT_MODEL)
+    
     def get_capabilities(self) -> list[str]:
         return ["completion", "chat_completion", "tool_calling"]
 
@@ -101,18 +105,18 @@ class OllamaAIProvider(AIProvider, AICompletionProvider, AIChatCompletionProvide
 
         if ollama_models and ollama_models.models:
             for model in ollama_models.models:
-                metadata = {}
-                metadata["size"] = model.size if model.size else None
-                metadata["digest"] = model.digest if model.digest else None
-                metadata["modified_at"] = model.modified_at.isoformat() if model.modified_at else None
+                metadata = {"size": model.size if model.size else None,
+                            "digest": model.digest if model.digest else None,
+                            "modified_at": model.modified_at.isoformat() if model.modified_at else None}
                 metadata.update(model.details.model_dump())
                 model_info = AIModelInfo(
                     provider=self.name,
-                    name=model.model,
-                    locality="cloud" if model.model.endswith("-cloud") else "local",
+                    name=str(model.model),
+                    locality="cloud" if str(model.model).endswith("-cloud") else "local",
                     description=f"Ollama model {model.model}",
                     capabilities=[],
                     metadata=model.details.model_dump(),
+                    installed=True
                 )
                 models.append(model_info)
         return models

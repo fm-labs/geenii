@@ -19,6 +19,7 @@ from geenii.datamodels import (
     ChatCompletionResponse,
     ModelMessage,
     Usage,
+    AIProviderInfo,
 )
 from geenii.provider.interfaces import AIChatCompletionProvider, AIProvider
 
@@ -80,6 +81,9 @@ class AnthropicAIProvider(AIProvider, AIChatCompletionProvider):
     def is_configured(self) -> bool:
         return bool(config.ANTHROPIC_API_KEY)
 
+    def info(self) -> AIProviderInfo:
+        return AIProviderInfo(name=self.name, configured=self.is_configured(), default_model=self.DEFAULT_MODEL)
+    
     def get_capabilities(self) -> list[str]:
         return ["chat_completion", "tool_calling"]
 
