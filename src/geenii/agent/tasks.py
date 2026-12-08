@@ -200,7 +200,7 @@ class LLMTask(BaseAgentTask):
     """Generate LLM chat completion response in the current context. Handles tool calls"""
 
     MAX_TOOL_CALLS = 10  # to prevent infinite loops of tool calls
-    MAX_MESSAGE_HISTORY = 30  # hard history item count cap
+    #MAX_MESSAGE_HISTORY = 30  # hard history item count cap
     MAX_RECURSION = 10
 
     def __init__(
@@ -259,7 +259,8 @@ class LLMTask(BaseAgentTask):
         prompt = message_to_prompt(self.message) or ""
         allowed_tools = self.allowed_tools  # if self.allowed_tools else self._compute_effective_tools()
         # message history (last MAX_MESSAGE_HISTORY messages)
-        input_messages = list(self.agent.message_history[-self.MAX_MESSAGE_HISTORY :])
+        #input_messages = list(self.agent.message_history[-self.MAX_MESSAGE_HISTORY :])
+        input_messages = self.agent.message_history
 
         request = ChatCompletionRequest(
             prompt=prompt,
