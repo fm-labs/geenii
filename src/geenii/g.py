@@ -100,25 +100,28 @@ def init_global_agent_registry(registry: AgentRegistry | None = None, projects: 
     # deepseek
     #registry._agent_configs.update({"deepseek": AgentSpec(name="deepseek", model="ollama:deepseek:v1", scope="global")})
 
+    ## PROJECT DEFAULT AGENTS
+    # the default agent of each trusted project; agent md files with the same name take precedence,
+    # so these are added before any agent md files are loaded
+    if projects:
+        for spec in map(default_agent_spec, list_projects()):
+            if spec is not None:
+                registry._specs[spec.name] = spec
+
+    ## PLUGIN AGENTS
+    # agents added by plugins; agent md files with the same name take precedence
+    registry._specs.update(plugin_agents())
+
     ## LOCAL AGENTS
     for agent_dir, scope in set(agent_paths()):
         registry.load_from_directory(agent_dir, scope=scope)
 
     ## PROJECT AGENTS
-    # the default agent of each trusted project; agent md files with the same name take precedence
-    if projects:
-        for spec in map(default_agent_spec, list_projects()):
-            if spec is not None:
-                registry._specs[spec.name] = spec
     # also load from all registered projects that are trusted
     if projects:
         for project_dir in project_paths(trusted_only=True):
             logger.info(f"Loading project '{project_dir}'")
             registry.load_from_directory(os.path.join(project_dir, ".geenii", "agents"), scope="project")
-
-    ## PLUGIN AGENTS
-    # agents added by plugins; agent md files with the same name take precedence
-    registry._specs.update(plugin_agents())
 
     return registry
 

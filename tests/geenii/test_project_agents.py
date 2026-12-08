@@ -27,7 +27,8 @@ def test_agents_are_only_loaded_from_trusted_projects(settings, tmp_path):
     trusted = str((tmp_path / "trusted").resolve())
     default_agent = projects.Project(path=trusted, trusted=True).default_agent
     assert project_agents == {"trusted-agent": trusted, default_agent: trusted}
-    assert registry.get_config("default").model != "evil:x"
+    default = registry.get_config("default")  # there is no global default agent (anymore)
+    assert default is None or default.model != "evil:x"
 
 
 def test_without_projects(settings):
@@ -115,6 +116,26 @@ def test_default_agent_can_be_replaced(settings, tmp_path, monkeypatch):
     for _ in range(2):
         g.init_global_agent_registry(registry, projects=True)
         assert (registry.get_config(name).model, registry.get_config(name).scope) == ("fake:mine", "user")
+
+
+def test_agent_files_take_precedence_over_plugin_agents(settings, tmp_path, monkeypatch):
+    user_agents = tmp_path / "user-agents"
+    user_agents.mkdir()
+    (user_agents / "x.md").write_text("---\nname: user-agent\nmodel: fake:user\n---\n")
+    monkeypatch.setattr(g, "agent_paths", lambda: [(str(user_agents), "user")])
+    default_agent = _project(tmp_path / "trusted").default_agent
+    names = ("user-agent", "trusted-agent", default_agent, "plugin-agent")
+    plugin = {name: AgentSpec(name=name, model="fake:plugin", scope="global") for name in names}
+    monkeypatch.setattr(g, "plugin_agents", lambda: {n: s.model_copy(deep=True) for n, s in plugin.items()})
+
+    registry = g.init_global_agent_registry(projects=True)
+    models = {name: (registry.get_config(name).model, registry.get_config(name).scope) for name in names}
+    assert models == {
+        "user-agent": ("fake:user", "user"),  # user agent md file
+        "trusted-agent": ("fake:test", "project"),  # agent md file of a trusted project
+        default_agent: ("fake:plugin", "global"),  # plugin agents replace the default agent of a project
+        "plugin-agent": ("fake:plugin", "global"),
+    }
 
 
 def test_default_agent_can_be_saved_by_the_agent_routes(tmp_path):

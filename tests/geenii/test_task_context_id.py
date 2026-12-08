@@ -72,7 +72,7 @@ def test_find_best_skill_task(agent, requests):
 def test_find_best_agent_task(agent, requests, monkeypatch):
     registry = AgentRegistry()
     registry.configs["other"] = AgentSpec(name="other", model="fake:test")
-    monkeypatch.setattr(tasks, "get_agent_registry", lambda: registry)
+    monkeypatch.setattr(find_agent, "get_agent_registry", lambda: registry)
     _run(
         find_agent.FindBestAgentTask(agent, prompt="who should answer?"),
         requests,
