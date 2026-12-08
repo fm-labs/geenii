@@ -304,6 +304,7 @@ class LLMTask(BaseAgentTask):
 
         # handle tools calls
         tools_called = 0
+        tool_call_failed = False
         while True:
             tool_call_contents = [content for content in response.output if isinstance(content, ToolCallContent)]
             if len(tool_call_contents) < 1:
@@ -384,9 +385,12 @@ class LLMTask(BaseAgentTask):
 
             if tool_call_failed: # if a tool call failed we exit here
                 break
+            # every tool call of this response has been executed: leave the loop, the response is
+            # re-generated below (looping again would re-run the same tool calls of the same response)
+            break
         # main loop end
 
-        if tools_called > 0:
+        if tools_called > 0 and not tool_call_failed:
             logger.info(f"{tools_called} tool calls were made in the response.")
             # now that every tool call has been executed, re-generate the response based on the
             # original prompt and the updated message history that includes all tool results
@@ -395,7 +399,7 @@ class LLMTask(BaseAgentTask):
             # snapshot of the updated message history
             # todo dynamically adjust the history window or use compaction
             #request.messages = list(self.agent.message_history[-self.MAX_MESSAGE_HISTORY :])
-            request.messages = self.agent.message_history
+            request.messages = list(self.agent.message_history)  # a snapshot: the history grows while the response is handled
             request.prompt = ""  # already in history; re-sending it after the tool result makes the model ask again
             response2 = self._request_completion(request)
             logger.info(
