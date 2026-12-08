@@ -4,6 +4,7 @@ import pytest
 
 from geenii.agent import base_agent as base_agent_mod
 from geenii.agent import tasks as tasks_mod
+from geenii.agent.task import memory_compaction
 from geenii.agents import Agent
 from geenii.chat_models import TextContent, ToolCallContent
 from geenii.datamodels import ModelMessage, Usage
@@ -134,7 +135,7 @@ def test_compaction_summary_carries_usage(provider):
     agent = _agent()
     agent.memory.append(ModelMessage(role="user", content=[TextContent(text="hello")]))
 
-    [summary] = list(tasks_mod.MemoryCompactionTask(agent, prompt="").execute())
+    [summary] = list(memory_compaction.MemoryCompactionTask(agent, prompt="").execute())
 
     assert summary.usage.total_tokens == 30
 

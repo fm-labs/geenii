@@ -8,6 +8,7 @@ import pytest
 from geenii.agent import base_agent as base_agent_mod
 from geenii.agent import tasks
 from geenii.agent.registry import AgentRegistry, AgentSpec
+from geenii.agent.task import memory_compaction, find_skill, find_agent, find_tool
 from geenii.agents import Agent
 from geenii.chat_models import TextContent
 from geenii.datamodels import ModelMessage
@@ -62,7 +63,7 @@ def test_llm_task(agent, requests):
 
 def test_find_best_skill_task(agent, requests):
     _run(
-        tasks.FindBestSkillTask(agent, prompt="no trigger matches this"),
+        find_skill.FindBestSkillTask(agent, prompt="no trigger matches this"),
         requests,
         "skill_select",
     )
@@ -73,7 +74,7 @@ def test_find_best_agent_task(agent, requests, monkeypatch):
     registry.configs["other"] = AgentSpec(name="other", model="fake:test")
     monkeypatch.setattr(tasks, "get_agent_registry", lambda: registry)
     _run(
-        tasks.FindBestAgentTask(agent, prompt="who should answer?"),
+        find_agent.FindBestAgentTask(agent, prompt="who should answer?"),
         requests,
         "agent_select",
     )
@@ -81,7 +82,7 @@ def test_find_best_agent_task(agent, requests, monkeypatch):
 
 def test_tool_filter_task(agent, requests):
     _run(
-        tasks.ToolFilterTask(agent, prompt="pick tools", tool_registry=ToolRegistry()),
+        find_tool.ToolFilterTask(agent, prompt="pick tools", tool_registry=ToolRegistry()),
         requests,
         "tool_filter",
     )
@@ -89,4 +90,4 @@ def test_tool_filter_task(agent, requests):
 
 def test_memory_compaction_task_uses_the_compacted_context(agent, requests):
     # the context being compacted; the rotation to "ctx-2" happens after the call
-    _run(tasks.MemoryCompactionTask(agent, prompt=""), requests, "compact")
+    _run(memory_compaction.MemoryCompactionTask(agent, prompt=""), requests, "compact")

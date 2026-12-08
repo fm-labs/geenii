@@ -7,15 +7,15 @@ from geenii.agent.base import message_to_prompt
 from geenii.agent.base_agent import BaseAgent
 from geenii.agent.info_commands import INFO_COMMANDS, InfoCommandTask
 from geenii.agent.tasks import (
-    ActivateSkillTask,
-    ClearMemoryTask,
-    FindBestAgentTask,
-    FindBestSkillTask,
-    HandoffTask,
     LLMTask,
-    MemoryCompactionTask,
     ToolCallTask,
 )
+from geenii.agent.task.handoff import HandoffTask
+from geenii.agent.task.activate_skill import ActivateSkillTask
+from geenii.agent.task.find_agent import FindBestAgentTask
+from geenii.agent.task.find_skill import FindBestSkillTask
+from geenii.agent.task.memory_clear import ClearMemoryTask
+from geenii.agent.task.memory_compaction import MemoryCompactionTask
 from geenii.chat_models import ContentPart
 from geenii.pm.process_manager_client import ProcessManagerClient
 
