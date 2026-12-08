@@ -369,43 +369,45 @@ class LLMTask(BaseAgentTask):
                                     yield msg
                 except Exception as e:
                     logger.error("Exception while processing tool call.", exc_info=True)
-                    pass
+
                 tools_called += 1
                 if tool_result is None:
                     logger.error(
-                        f"Tool call {tool_call.name} did not return a valid result. Skipping re-generation of the response."
+                        f"Tool call {tool_call.name} did not return a valid result."
                     )
                     yield ModelMessage(
                         role="assistant",
                         content=[TextContent(text=f"Tool '{tool_call.name}' did not return a valid result.")],
                     )
                     tool_call_failed = True
-                    break  # if a tool call did not return a valid result, we stop the process to avoid infinite loops
+                    break  # if a tool call did not return a valid result, we stop executing tool calls
 
-            if tool_call_failed:
+            if tool_call_failed: # if a tool call failed we exit here
                 break
+        # main loop end
 
-            if tools_called > 0:
-                # now that every tool call has been executed, re-generate the response based on the
-                # original prompt and the updated message history that includes all tool results
-                # request.prompt = ("Original prompt: " + request.prompt
-                #                  + "Based on the tool call results proceed with the request.")
-                # snapshot of the updated message history
-                # todo dynamically adjust the history window or use compaction
-                request.messages = list(self.agent.message_history[-self.MAX_MESSAGE_HISTORY :])
-                request.prompt = ""  # already in history; re-sending it after the tool result makes the model ask again
-                response2 = self._request_completion(request)
-                logger.info(
-                    f"Received model response after {tools_called} tool calls with {len(response2.output)} content parts."
-                )
+        if tools_called > 0:
+            logger.info(f"{tools_called} tool calls were made in the response.")
+            # now that every tool call has been executed, re-generate the response based on the
+            # original prompt and the updated message history that includes all tool results
+            # request.prompt = ("Original prompt: " + request.prompt
+            #                  + "Based on the tool call results proceed with the request.")
+            # snapshot of the updated message history
+            # todo dynamically adjust the history window or use compaction
+            #request.messages = list(self.agent.message_history[-self.MAX_MESSAGE_HISTORY :])
+            request.messages = self.agent.message_history
+            request.prompt = ""  # already in history; re-sending it after the tool result makes the model ask again
+            response2 = self._request_completion(request)
+            logger.info(
+                f"Received model response after {tools_called} tool calls with {len(response2.output)} content parts."
+            )
 
-                # recursively handle response with tool calls
-                for msg in self._handle_response_with_tool_calls(prompt, request, response2, i + 1):
-                    yield msg
-            break
+            # recursively handle response with tool calls
+            for msg in self._handle_response_with_tool_calls(prompt, request, response2, i + 1):
+                yield msg
 
-        # if tools_called > 0:
-        #    logger.info(f"{tools_called} tool calls were made in the response.")
+            #yield LLMTask(agent=self.agent)
+
 
     def _request_completion(self, request):
         # print("_request_completions", request.messages)

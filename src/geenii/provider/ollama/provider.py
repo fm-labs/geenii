@@ -77,13 +77,14 @@ class OllamaAIProvider(AIProvider, AICompletionProvider, AIChatCompletionProvide
     def ollama(self):
         if self._client is None:
             headers = {}
-            if config.OLLAMA_API_KEY:
-                headers["Authorization"] = f"Bearer {config.OLLAMA_API_KEY}"
-            self._client = ollama.Client(host=config.OLLAMA_HOST, headers=headers)
+            api_key = self.get_setting("api_key", config.OLLAMA_API_KEY)
+            if api_key:
+                headers["Authorization"] = f"Bearer {api_key}"
+            self._client = ollama.Client(host=self.get_setting("base_url", config.OLLAMA_HOST), headers=headers)
         return self._client
 
     def is_configured(self) -> bool:
-        return config.OLLAMA_HOST is not None
+        return bool(self.get_setting("base_url", config.OLLAMA_HOST))
 
     def info(self) -> AIProviderInfo:
         return AIProviderInfo(name=self.name, configured=self.is_configured(), default_model=self.DEFAULT_MODEL)

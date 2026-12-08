@@ -92,16 +92,17 @@ class OpenAIProvider(
     def client(self):
         if self._client is None:
             # api_key = os.environ.get("OPENAI_API_KEY", None)
-            api_key = config.OPENAI_API_KEY
+            api_key = self.get_setting("api_key", config.OPENAI_API_KEY)
             if not api_key:
-                raise ValueError("OpenAI API key not found. Please set the OPENAI_API_KEY environment variable.")
+                raise ValueError("OpenAI API key not found. Set it up in the settings or set the OPENAI_API_KEY environment variable.")
 
-            print(f"Connecting using OpenAI API Key starting with '{config.OPENAI_API_KEY[:13]}..'")
-            return OpenAI(api_key=config.OPENAI_API_KEY)
+            print(f"Connecting using OpenAI API Key starting with '{api_key[:13]}..'")
+            # base_url None: the SDK's default (or OPENAI_BASE_URL)
+            return OpenAI(api_key=api_key, base_url=self.get_setting("base_url"))
         return self._client
 
     def is_configured(self) -> bool:
-        return config.OPENAI_API_KEY is not None and len(config.OPENAI_API_KEY) > 0
+        return bool(self.get_setting("api_key", config.OPENAI_API_KEY))
 
     def info(self) -> AIProviderInfo:
         return AIProviderInfo(name=self.name, configured=self.is_configured(), default_model=self.DEFAULT_MODEL)

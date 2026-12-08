@@ -83,6 +83,7 @@ OPENAI_API_KEY = _envvar("OPENAI_API_KEY", "")
 OPENAI_CHATGPT_DEFAULT_MODEL = _envvar("OPENAI_CHATGPT_DEFAULT_MODEL", "gpt-4o-mini")
 
 ANTHROPIC_API_KEY = _envvar("ANTHROPIC_API_KEY", "")
+ANTHROPIC_BASE_URL = _envvar("ANTHROPIC_BASE_URL", None)
 
 OLLAMA_HOST = _envvar("OLLAMA_HOST", "http://localhost:11434")  # default Ollama API endpoint
 OLLAMA_API_KEY = _envvar("OLLAMA_API_KEY", "")
@@ -207,6 +208,25 @@ def update_user_settings(update: Callable[[dict], None]) -> dict:
             os.unlink(tmp)
             raise
     return settings
+
+
+PROVIDER_PACKAGE_PREFIX = "geenii-provider-"
+
+
+def get_provider_config(name: str) -> dict | None:
+    """The config of the provider NAME from the `providers` section of the user settings
+    (set up in the UI, see settings_routes), or None if it isn't set up or is disabled.
+
+    NAME is the provider key (e.g. "ollama"); a package name ("geenii-provider-ollama") works too.
+    """
+    # TODO: read secrets (api keys, ...) from the secure config storage
+    key = name.removeprefix(PROVIDER_PACKAGE_PREFIX)
+    providers = read_user_settings().get("providers")
+    entry = providers.get(key) if isinstance(providers, dict) else None
+    if not isinstance(entry, dict) or entry.get("enabled", True) is not True:
+        return None
+    conf = entry.get("config")
+    return dict(conf) if isinstance(conf, dict) else {}
 
 
 def _normalize_dir(path: str) -> str:

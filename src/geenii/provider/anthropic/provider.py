@@ -67,19 +67,21 @@ class AnthropicAIProvider(AIProvider, AIChatCompletionProvider):
     @property
     def client(self) -> anthropic.Anthropic:
         if self._client is None:
+            api_key = self.get_setting("api_key", config.ANTHROPIC_API_KEY)
+            base_url = self.get_setting("base_url", config.ANTHROPIC_BASE_URL)
             logger.info(
-                f"Initializing AnthropicAIProvider with api key {config.ANTHROPIC_API_KEY[0:16]}..{config.ANTHROPIC_API_KEY[-4:]}"
+                f"Initializing AnthropicAIProvider with api key {api_key[0:16]}..{api_key[-4:]}"
             )
             if self.API_VERSION == 1:
                 # Anthropic(default_headers={"anthropic-version": "2023-06-01"}) # 1.x
-                self._client = anthropic.Anthropic(api_key=config.ANTHROPIC_API_KEY, default_headers={"anthropic-version": "2023-06-01"})
+                self._client = anthropic.Anthropic(api_key=api_key, base_url=base_url, default_headers={"anthropic-version": "2023-06-01"})
             else:
                 # Anthropic(default_headers={"anthropic-version": "2026-10-21"}) # 2.x
-                self._client = anthropic.Anthropic(api_key=config.ANTHROPIC_API_KEY, default_headers={"anthropic-version": "2026-10-21"})
+                self._client = anthropic.Anthropic(api_key=api_key, base_url=base_url, default_headers={"anthropic-version": "2026-10-21"})
         return self._client
 
     def is_configured(self) -> bool:
-        return bool(config.ANTHROPIC_API_KEY)
+        return bool(self.get_setting("api_key", config.ANTHROPIC_API_KEY))
 
     def info(self) -> AIProviderInfo:
         return AIProviderInfo(name=self.name, configured=self.is_configured(), default_model=self.DEFAULT_MODEL)

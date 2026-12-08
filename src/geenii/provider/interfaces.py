@@ -1,5 +1,7 @@
 import abc
+from typing import Any
 
+from geenii import config
 from geenii.datamodels import (
     AIModelInfo,
     AudioSpeechGenerationApiResponse,
@@ -24,6 +26,12 @@ class AIProvider(abc.ABC):
 
     def __repr__(self):
         return f"AIProvider(name={self.name})"
+
+    def get_setting(self, key: str, default: Any = None) -> Any:
+        """The value of KEY in this provider's config from the user settings (set up in the UI,
+        see config.get_provider_config), or DEFAULT (e.g. from an env var) if it isn't set there."""
+        value = (config.get_provider_config(self.name) or {}).get(key)
+        return default if value is None or value == "" else value
 
     @abc.abstractmethod
     def is_configured(self) -> bool:
