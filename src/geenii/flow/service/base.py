@@ -7,6 +7,7 @@ refers to shared definitions in ~/.geenii/services/<id>.yaml and
 opened lazily on first use and closed when the run ends (or suspends).
 """
 
+import contextvars
 import importlib
 import inspect
 import json
@@ -68,6 +69,10 @@ class ServiceSpec(pydantic.BaseModel):
         )
 
 
+# the step calling a service method (set by the service_call processor), for FlowService.stopping
+current_step: contextvars.ContextVar[Any] = contextvars.ContextVar("flow_service_current_step", default=None)
+
+
 def service_method(fn: Callable) -> Callable:
     """Marks a service method as callable from flows (the `service_call` processor)"""
     fn.__flow_service_method__ = True
@@ -116,10 +121,30 @@ class FlowService:
             if getattr(fn, "__flow_service_method__", False)
         }
 
-    def call(self, method: str, args: dict | None = None) -> Any:
+    def call(self, method: str, args: dict | None = None, stream: bool = False) -> Any:
+        """
+        Call an allow-listed method. A method may be a generator that yields StepEvents (e.g. output
+        lines) and returns its result: with stream=True the generator is returned, else it is run
+        to the end and its result returned.
+        """
         if method not in self.methods():
             raise FlowError(f"Service '{self.id}' ({self.type_name}) has no callable method '{method}'")
-        return getattr(self, method)(**(args or {}))
+        result = getattr(self, method)(**(args or {}))
+        if inspect.isgenerator(result) and not stream:
+            try:
+                while True:
+                    next(result)
+            except StopIteration as done:
+                return done.value
+        return result
+
+    @property
+    def stopping(self) -> bool:
+        """True once the calling step was cancelled (or timed out) or the run is stopping"""
+        step = current_step.get()
+        if step is not None:
+            return bool(step.stopping)
+        return bool(self.ctx is not None and getattr(self.ctx, "stopping", False))
 
     @classmethod
     def describe_type(cls) -> dict:

@@ -49,6 +49,11 @@ geenii = "geenii.cli.main:main"
 geenii-scheduler = "geenii.scheduler:main"
 geenii-daemon = "geenii.daemon.server:main"
 
+[project.optional-dependencies]
+ssh = [
+    "paramiko>=5.1.0",
+]
+
 [dependency-groups]
 dev = [
     "nuitka>=4.1.3",

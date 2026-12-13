@@ -1,5 +1,5 @@
 # importing the modules registers the built-in service types
-from geenii.flow.service import database, github, http, mcp, smtp, state, webhook  # noqa: F401
+from geenii.flow.service import database, docker, github, http, imap, mcp, smtp, ssh, state, webhook  # noqa: F401
 from geenii.flow.service.base import (
     FlowService,
     ServiceManager,
