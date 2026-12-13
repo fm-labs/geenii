@@ -12,6 +12,7 @@ from geenii.datamodels import ModelMessage, ChatCompletionRequest
 from geenii.g import get_agent_registry
 from geenii.utils.json_util import parse_json_safe
 
+MIN_CONFIDENCE = 0.4
 
 class FindBestAgentTask(BaseAgentTask):
     """Find the best-suitable agent to handle the current conversation based on the current message and context"""
@@ -74,7 +75,10 @@ class FindBestAgentTask(BaseAgentTask):
             return f"[{agent.name}]\n  purpose: {desc}\n  tools: {tools}\n  skills: {skills}"
 
         agents_str = "\n".join(format_agent(a) for a in self.agent_registry.configs.values())
-        agent_names = [a.name for a in self.agent_registry.configs.values() if a.name != "default"] + ["NONE"]
+        agent_names = self.agent.subagents
+        if "*" in agent_names:
+            agent_names = ([a.name for a in self.agent_registry.configs.values() if a.name != "default"])
+        agent_names += ["NONE"]
         agents_str += "\n\nValid agent names:\n" + ", ".join(agent_names)
 
         output_schema = copy.deepcopy(self.OUTPUT_SCHEMA)
@@ -88,8 +92,8 @@ class FindBestAgentTask(BaseAgentTask):
             messages=[],
             output_format="json",
             output_schema=output_schema,
-            max_tokens=256,
-            temperature=0.0,
+            max_tokens=512,
+            temperature=0.1,
             context_id=self.agent.context_id,  # attributes the usage to the conversation
         )
         response = _complete(self.agent, request, task="agent_select")
@@ -122,7 +126,6 @@ class FindBestAgentTask(BaseAgentTask):
                 else:
                     logger.warning(f"Agent selector returned unlisted agent '{raw}'; no handoff.")
 
-        MIN_CONFIDENCE = 0.4
         if selected_agent and confidence < MIN_CONFIDENCE:
             logger.info(f"Confidence {confidence} below {MIN_CONFIDENCE}; no handoff.")
             selected_agent = None

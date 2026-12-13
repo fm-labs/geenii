@@ -30,6 +30,7 @@ class AgentSpec(pydantic.BaseModel):
     working_dir: str | None = None  # only for project scope
     allowed_dirs: list[str] | None = None  # only for project scope
     icon: str | None = None # icon url
+    subagents: list[str] | None = None
 
     # @property
     # def working_dir(self) -> str | None:

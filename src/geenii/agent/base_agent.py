@@ -49,6 +49,7 @@ class BaseAgent(BotInterface, abc.ABC):
         memory: ChatMemory | None = None,
         cwd: str | None = None,
         *,
+        subagents: list[str] | None = None,
         env: dict[str, str] | None = None,
         secret_keys: set[str] | None = None,
         tool_registry: ToolRegistry | None = None,
@@ -68,6 +69,7 @@ class BaseAgent(BotInterface, abc.ABC):
         # environment passed to tool calls (vars and secrets); never exposed in to_dict()
         self.env: dict[str, str] = env or {}
         self.secret_keys: set[str] = secret_keys or set()
+        self.subagents: list[str] = subagents or []
 
         if not cwd:
             # create a temp agent dir
@@ -93,7 +95,7 @@ class BaseAgent(BotInterface, abc.ABC):
     def __repr__(self):
         return (
             f"Agent(name={self.name}, context_id={self.context_id}, model={self.model}, "
-            f"tools={self.allowed_tools}, skills={self.skills.names()}, active_skills={self.active_skills})"
+            f"tools={self.allowed_tools}, skills={self.skills.names()}, active_skills={self.active_skills} subagents={self.subagents})"
         )
 
     def _create_memory(self, context_id: str) -> ChatMemory:
@@ -129,6 +131,7 @@ class BaseAgent(BotInterface, abc.ABC):
             "tools": list(self.tools.list_tool_names()),
             "usage": self.usage.model_dump(exclude_none=True),
             "model_calls": self.model_calls,
+            "subagents": list(self.subagents),
         }
 
     # def about_me(self):
