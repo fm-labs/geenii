@@ -1,9 +1,18 @@
 # importing the modules registers the built-in processor types
-from geenii.flow.processor import (
+from geenii.flow.processor import (  # noqa: F401
+    agent,
     echo,
     execute_command,
     execute_pm_command,
-    execute_script,  # noqa: F401
+    execute_script,
+    http_request,
+    interaction,
+    llm,
+    mcp,
     read_file,
-    read_http,
+    service_call,
+    subflow,
+    tool,
+    transform,
+    write_file,
 )

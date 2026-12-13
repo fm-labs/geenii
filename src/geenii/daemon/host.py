@@ -9,6 +9,10 @@ Method names:
     supervisor.logs, supervisor.reload
     apps.list, apps.info, apps.start, apps.stop, apps.restart, apps.logs, apps.reload,
     apps.set_autostart, apps.set_enabled, apps.add
+    flow.start, flow.answer, flow.cancel, flow.resume, flow.list_active, flow.status, flow.reload_triggers
+
+Flow runs (flow.*) execute in threads of the FlowRunnerService (geenii.flow.daemon); routes
+read their state and events from the run store.
 
 Apps run as supervisor services named `app-<name>`. Every apps.* method takes
 an optional `dirs` list of absolute app directories; new ones are added to the
@@ -34,6 +38,7 @@ from typing import Any
 
 from geenii import proc_events
 from geenii.apps import AppRegistry, AppStatus, GeeApp, save_app_settings
+from geenii.flow.daemon import FlowRunnerService, rpc_error
 from geenii.pm.process_manager import ProcessManager
 from geenii.scheduler import Scheduler
 from geenii.supervisor import MAX_FAILURES, ProcConfig, Supervisor, read_services
@@ -62,6 +67,7 @@ class ProcessHost:
         scheduler_config: str | None = None,
         services_config: str | None = None,
         apps: AppRegistry | None = None,
+        flows: FlowRunnerService | None = None,
     ) -> None:
         self.pm = pm or ProcessManager()
         self.scheduler = scheduler or Scheduler()
@@ -74,6 +80,8 @@ class ProcessHost:
         self.services_config = os.path.abspath(services_config) if services_config else None
         # Apps are scanned at start() and by apps.reload; they run as supervisor services
         self.apps = apps or AppRegistry()
+        # Flow runs of the API, and cron / watch triggers of flows
+        self.flows = flows or FlowRunnerService()
         self._methods: dict[str, RpcMethod] = {
             "pm.start": self._pm_start,
             "pm.status": self._pm_status,
@@ -103,6 +111,13 @@ class ProcessHost:
             "apps.set_autostart": self._apps_set_autostart,
             "apps.set_enabled": self._apps_set_enabled,
             "apps.add": self._apps_add,
+            "flow.start": self._flow_start,
+            "flow.answer": self._flow_answer,
+            "flow.cancel": self._flow_cancel,
+            "flow.resume": self._flow_resume,
+            "flow.list_active": self._flow_list_active,
+            "flow.status": self._flow_status,
+            "flow.reload_triggers": self._flow_reload_triggers,
         }
         for name in _PM_ALIASES:
             self._methods[name] = self._methods[f"pm.{name}"]
@@ -122,6 +137,10 @@ class ProcessHost:
                 # A broken services file must not keep the daemon from starting
                 logger.exception("Could not apply services config %s", self.services_config)
         await self._apps_autostart(self.apps.names())
+        try:
+            await asyncio.to_thread(self.flows.start)
+        except Exception:
+            logger.exception("Could not start the flow runner")
         await self.scheduler.start()
         logger.info(
             "Process host started (%d scheduled task(s), %d service(s), %d app(s))",
@@ -134,6 +153,7 @@ class ProcessHost:
         """Stop scheduling first, then supervised processes (including apps), then on-demand processes."""
         await self.scheduler.stop()
         await self.scheduler.wait_until_stopped()
+        await asyncio.to_thread(self.flows.stop)
         await self.supervisor.stop()
         await self.pm.shutdown()
         logger.info("Process host stopped")
@@ -152,6 +172,11 @@ class ProcessHost:
                 "config": self.services_config,
                 "desired": len(sup["desired"]),
                 "running": len(sup["running"]),
+            },
+            "flows": {
+                "active": self.flows.active_count(),
+                "queued": len(self.flows.status()["queued"]),
+                "max_concurrent": self.flows.max_concurrent,
             },
             "apps": {
                 "dirs": self.apps.dirs,
@@ -451,3 +476,72 @@ class ProcessHost:
             _audit("supervisor", "app.stop", params, name=app.name, reason="disabled")
             info = self._app_info(app)
         return info
+
+    # -- flow.* -----------------------------------------------------------------
+
+    async def _flow_call(self, fn, *args, **kwargs) -> Any:
+        try:
+            return await asyncio.to_thread(fn, *args, **kwargs)
+        except Exception as e:
+            raise rpc_error(e) from e
+
+    async def _flow_start(self, params: dict) -> dict:
+        definition = params.get("definition")
+        if not isinstance(definition, dict):
+            raise ValueError("'definition' must be a flow definition (an object)")
+        result = await self._flow_call(
+            self.flows.start_run,
+            definition,
+            user=params.get("user"),
+            flow_path=params.get("flow_path"),
+            input_data=params.get("input"),
+            variables=params.get("vars"),
+            env=params.get("env"),
+            breakpoints=params.get("breakpoints"),
+            max_workers=params.get("max_workers"),
+            run_id=params.get("run_id"),
+            shared_services=params.get("shared_services"),
+            trigger=params.get("trigger"),
+        )
+        _audit("flow", "flow.start", params, run_id=result["run_id"], flow=definition.get("name"))
+        return result
+
+    async def _flow_answer(self, params: dict) -> dict:
+        return await self._flow_call(
+            self.flows.answer,
+            params["run_id"],
+            params["interaction_id"],
+            params.get("answer"),
+            user=params.get("user"),
+            resume=params.get("resume", True),
+        )
+
+    async def _flow_cancel(self, params: dict) -> dict:
+        result = await self._flow_call(
+            self.flows.cancel, params["run_id"], user=params.get("user"), reason=params.get("reason") or "cancelled"
+        )
+        _audit("flow", "flow.cancel", params, run_id=params["run_id"])
+        return result
+
+    async def _flow_resume(self, params: dict) -> dict:
+        return await self._flow_call(
+            self.flows.resume,
+            params["run_id"],
+            user=params.get("user"),
+            definition=params.get("definition"),
+            force=params.get("force", False),
+            rerun_failed=params.get("rerun_failed", True),
+        )
+
+    async def _flow_list_active(self, params: dict) -> dict:
+        status = self.flows.status()
+        return {"active": status["active"], "queued": status["queued"]}
+
+    async def _flow_status(self, params: dict) -> dict:
+        return self.flows.status()
+
+    async def _flow_reload_triggers(self, params: dict) -> list[dict]:
+        dirs = params.get("dirs") or []
+        if not isinstance(dirs, list) or not all(isinstance(d, str) and os.path.isabs(d) for d in dirs):
+            raise ValueError("'dirs' must be a list of absolute paths")
+        return await self._flow_call(self.flows.reload_triggers, dirs)

@@ -7,6 +7,7 @@ from geenii.server.ai_routes import router as ai_router
 from geenii.server.public_routes import router as public_router
 from geenii.server.chat_routes import router as chat_router
 from geenii.server.daemon_routes import router as daemon_router
+from geenii.server.flow_routes import router as flow_router
 from geenii.server.mcp_routes import router as mcp_router
 from geenii.server.pm_routes import router as pm_router
 from geenii.server.projects_routes import router as projects_router
@@ -48,6 +49,7 @@ app_router.include_router(skills_router, prefix=API_ROUTE_PREFIX, dependencies=[
 app_router.include_router(stats_router, prefix=API_ROUTE_PREFIX, dependencies=[Security(dep_current_user)])
 app_router.include_router(projects_router, prefix=API_ROUTE_PREFIX, dependencies=[Security(dep_current_user)])
 app_router.include_router(settings_router, prefix=API_ROUTE_PREFIX, dependencies=[Security(dep_current_user)])
+app_router.include_router(flow_router, prefix=API_ROUTE_PREFIX, dependencies=[Security(dep_current_user)])
 # app_router.include_router(ff_router)
 # app_router.include_router(browser_ext_router)
 # app_router.include_router(chat_router, prefix=API_ROUTE_PREFIX, dependencies=[Security(dep_current_user)])

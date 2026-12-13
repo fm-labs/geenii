@@ -5,6 +5,20 @@ name: example
 vars:
   greeting: Step 0 message
 
+#env:
+#  GH_TOKEN: fooo
+
+secrets:
+  GH_TOKEN: {}    # read from the GH_TOKEN env var
+
+services:
+  github1:
+    type: github
+    config:
+      owner: fmlabs
+      token: ${secrets.GH_TOKEN}
+
+
 steps:
   - id: step0
     processor: echo
@@ -12,7 +26,7 @@ steps:
       message: ${vars.greeting}
 
   - id: step1
-    processor: read_http
+    processor: http_request
     depends_on: [step0]
     config:
       url: https://httpbingo.org/get
@@ -34,3 +48,11 @@ steps:
       script: |
         import json, sys
         print(json.dumps({"input": json.load(sys.stdin)}))
+
+  # github_publisher doesn't exist yet
+  #- id: step4
+  #  processor: github_publisher
+  #  depends_on: [step3]
+  #  config:
+  #    service: github1
+  #    artifact: "foo.tar"

@@ -31,6 +31,9 @@ class ReadFileProcessor(FlowProcessor):
 
     config_model = ReadFileConfig
     output_model = ReadFileOutput
+    title = "Read file"
+    category = "io"
+    icon = "file-text"
 
     def process(self, input_data: Any, ctx: FlowContext) -> Generator[Any, None, ReadFileOutput]:
         c: ReadFileConfig = self.config

@@ -71,12 +71,12 @@ def test_waits_and_streams_output(daemon_socket):
     assert len(out["process_id"]) == 12
     assert out["system_pid"] == ProcessManagerClient(daemon_socket).status(out["process_id"])["system_pid"] > 0
 
-    streamed = [(e.type, e.data) for e, _ in events if e.type in ("stdout", "stderr")]
-    assert [d for t, d in streamed if t == "stdout"] == ["one", "two", "no newline"]
-    assert [d for t, d in streamed if t == "stderr"] == ["err ✓"]
+    streamed = [(e.type, e.data) for e, _ in events if e.type in ("step.stdout", "step.stderr")]
+    assert [d for t, d in streamed if t == "step.stdout"] == ["one", "two", "no newline"]
+    assert [d for t, d in streamed if t == "step.stderr"] == ["err ✓"]
     # the first line arrives while the process is still running
     first = next(t for e, t in events if e.data == "one")
-    end = next(t for e, t in events if e.type == "step.end")
+    end = next(t for e, t in events if e.type == "step.finished")
     assert end - first >= 0.2
 
 
@@ -90,7 +90,7 @@ def test_follows_output_across_chunks(daemon_socket, monkeypatch):
     )
     result, events = _run(_step(daemon_socket, command=[sys.executable, "-c", script]))
     assert result.get("a").output["stdout"] == "".join(line + "\n" for line in expected)
-    assert [e.data for e, _ in events if e.type == "stdout"] == expected
+    assert [e.data for e, _ in events if e.type == "step.stdout"] == expected
 
 
 def test_no_wait_returns_after_start(daemon_socket):

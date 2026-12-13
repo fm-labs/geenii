@@ -81,7 +81,7 @@ def test_run_snapshot(runner, tmp_path):
                     "processor": "execute_command",
                     "config": {"command": "false", "check": True},
                 },
-                {"id": "c", "processor": "echo"},
+                {"id": "c", "processor": "echo", "depends_on": "b"},
             ],
         },
     )
@@ -283,6 +283,7 @@ def test_list_flows(runner, tmp_path, monkeypatch):
     assert json.loads(result.output)[0] == {
         "name": "a",
         "filepath": str(user_dir / "a.toml"),
+        "source": str(user_dir),
     }
 
 
@@ -295,3 +296,109 @@ def test_list_flows_empty(runner, tmp_path, monkeypatch):
     result = runner.invoke(flow, ["list"])
     assert result.exit_code == 0
     assert result.output == f"No flows found in:\n  {tmp_path / 'missing'}\n"
+
+
+# --- run store, interactions and run commands ---
+
+
+def _ask_file(tmp_path):
+    return _write(
+        tmp_path,
+        {
+            "name": "ask",
+            "env": {"WHO": "nobody"},
+            "steps": [
+                {"id": "a", "processor": "echo", "config": {"message": "${env.WHO}"}},
+                {"id": "ok", "processor": "interaction", "config": {"prompt": "Continue?"}, "depends_on": "a"},
+                {"id": "b", "processor": "echo", "config": {"message": "${a.message}"}, "depends_on": "ok"},
+            ],
+        },
+        name="ask.json",
+    )
+
+
+def test_run_waits_then_answer_resumes(runner, tmp_path):
+    path = _ask_file(tmp_path)
+    result = runner.invoke(flow, ["run", path, "--run-id", "r1", "-e", "WHO=me"])
+    assert result.exit_code == 3, result.output
+    assert "Flow 'ask' (r1): waiting" in result.stdout
+    assert "geenii flow answer r1 ok:answer <VALUE>" in result.stdout
+    assert "[ok] ? Continue? (ok:answer)" in result.stderr
+
+    result = runner.invoke(flow, ["runs", "--status", "waiting", "--json"])
+    assert [r["run_id"] for r in json.loads(result.stdout)] == ["r1"]
+
+    result = runner.invoke(flow, ["answer", "r1", "ok:answer", "maybe"])
+    assert result.exit_code == 1 and "Expected yes or no" in result.stderr
+
+    result = runner.invoke(flow, ["answer", "r1", "ok:answer", "yes"])
+    assert result.exit_code == 0, result.output
+    assert "Flow 'ask' (r1): success" in result.stdout
+    assert '"message": "me"' in result.stdout  # the env given at the start is used on resume
+
+    result = runner.invoke(flow, ["show", "r1"])
+    assert result.exit_code == 0 and "success" in result.stdout
+    result = runner.invoke(flow, ["show", "r1", "--json"])
+    assert json.loads(result.stdout)["answers"] == {"ok:answer": True}
+
+    result = runner.invoke(flow, ["trace", "r1"])
+    assert result.exit_code == 0, result.output
+    assert "#2" in result.stdout and "asks ok:answer" in result.stdout
+
+    result = runner.invoke(flow, ["logs", "r1", "--json"])
+    types = [json.loads(line)["type"] for line in result.stdout.splitlines()]
+    assert types[0] == "run.started" and "run.waiting" in types and types[-1] == "run.finished"
+    result = runner.invoke(flow, ["logs", "r1", "-f", "--after", "3"])
+    assert result.exit_code == 0 and result.stdout.splitlines()[0].startswith("    4 ")
+
+
+def test_cancel_waiting_run_and_purge(runner, tmp_path):
+    path = _ask_file(tmp_path)
+    assert runner.invoke(flow, ["run", path, "--run-id", "r2", "-q"]).exit_code == 3
+    result = runner.invoke(flow, ["cancel", "r2"])
+    assert result.exit_code == 0 and "cancelled" in result.stdout
+    assert runner.invoke(flow, ["cancel", "r2"]).exit_code == 1
+    result = runner.invoke(flow, ["resume", "r2", "-q"])
+    assert result.exit_code == 3  # asks again
+    assert runner.invoke(flow, ["purge", "--older-than", "bad"]).exit_code == 2
+    assert "Deleted 0 run(s)." in runner.invoke(flow, ["purge"]).stdout
+    runner.invoke(flow, ["cancel", "r2"])
+    assert "Deleted 1 run(s)." in runner.invoke(flow, ["purge", "--older-than", "0"]).stdout
+    assert runner.invoke(flow, ["show", "r2"]).exit_code == 1
+
+
+def test_run_by_name_no_store_and_env_file(runner, tmp_path, isolated_geenii_home):
+    flows = isolated_geenii_home / ".geenii" / "flows"
+    flows.mkdir(parents=True)
+    (flows / "hello.yaml").write_text(
+        "env:\n  WHO: null\nsteps:\n  - id: a\n    processor: echo\n    config:\n      message: hi ${env.WHO}\n"
+    )
+    env_file = tmp_path / ".env"
+    env_file.write_text("# comment\nexport WHO='file'\n")
+    result = runner.invoke(flow, ["run", "hello", "-q", "--no-store", "--env-file", str(env_file)])
+    assert result.exit_code == 0, result.output
+    assert '"message": "hi file"' in result.stdout
+    assert runner.invoke(flow, ["runs", "--json"]).stdout.strip() == "[]"
+    result = runner.invoke(flow, ["run", "nope"])
+    assert result.exit_code == 1 and "No flow file or flow named 'nope'" in result.stderr
+
+
+def test_processors_and_services_json(runner):
+    result = runner.invoke(flow, ["processors", "--json"])
+    by_name = {p["name"]: p for p in json.loads(result.stdout)}
+    assert "interaction" in by_name and by_name["echo"]["config_schema"]["type"] == "object"
+    result = runner.invoke(flow, ["services", "--json"])
+    data = json.loads(result.stdout)
+    assert {t["name"] for t in data["types"]} >= {"http", "github", "smtp"}
+    assert data["definitions"] == []
+
+
+def test_validate_json_and_definition_errors(runner, tmp_path):
+    path = _write(tmp_path, {"name": "f", "steps": [{"id": "a", "processor": "echo"}], "bogus": 1})
+    result = runner.invoke(flow, ["validate", path, "--json"])
+    assert result.exit_code == 1
+    assert json.loads(result.stdout)[0]["path"] == "bogus"
+    path = _write(tmp_path, {"name": "f", "steps": [{"id": "a", "processor": "execute_command"}]})
+    result = runner.invoke(flow, ["validate", path, "--json"])
+    assert result.exit_code == 1
+    assert json.loads(result.stdout)[0]["path"] == "steps.0.config.command"

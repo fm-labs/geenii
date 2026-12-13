@@ -120,11 +120,15 @@ class ExecutePmCommandProcessor(FlowProcessor):
 
     config_model = ExecutePmCommandConfig
     output_model = ExecutePmCommandOutput
+    title = "Run background process"
+    category = "system"
+    icon = "cpu"
 
     def process(self, input_data: Any, ctx: FlowContext) -> Generator[Any, None, ExecutePmCommandOutput]:
         c: ExecutePmCommandConfig = self.config
         client = ProcessManagerClient(c.socket, actor="flow")
-        info = client.start(c.command, env=c.env, cwd=c.cwd, pid=c.pid)
+        env = {**ctx.env_values(), **(c.env or {})}
+        info = client.start(c.command, env=env or None, cwd=c.cwd, pid=c.pid)
         process_id = info["pid"]
         yield StepEvent(
             "log",

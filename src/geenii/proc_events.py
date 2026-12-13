@@ -40,7 +40,7 @@ from geenii.config import GEENII_CACHE_DIR
 
 logger = logging.getLogger(__name__)
 
-Component = Literal["pm", "scheduler", "supervisor"]
+Component = Literal["pm", "scheduler", "supervisor", "flow"]
 
 FILE_PREFIX = "proc-events-"
 # Monthly files older than this many months are deleted by prune()

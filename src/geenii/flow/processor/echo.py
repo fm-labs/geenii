@@ -20,6 +20,9 @@ class EchoProcessor(FlowProcessor):
 
     config_model = EchoConfig
     output_model = EchoOutput
+    title = "Echo"
+    category = "util"
+    icon = "message-square"
 
     def process(self, input_data: Any, ctx: FlowContext) -> Generator[Any, None, EchoOutput]:
         message = input_data if self.config.message is None else self.config.message

@@ -434,6 +434,16 @@ def flow_dirs() -> list[str]:
     return list(dict.fromkeys(str(d.resolve()) for d in dirs))
 
 
+def flow_service_dirs() -> list[str]:
+    """Directories shared flow service definitions are loaded from: the user's, then the working
+    directory's, which overrides the user's (without duplicates)"""
+    dirs = [
+        Path(GEENII_USER_HOME, ".geenii", "services"),
+        Path(GEENII_WORKING_DIR, ".geenii", "services"),
+    ]
+    return list(dict.fromkeys(str(d.resolve()) for d in dirs))
+
+
 def apps_dirs() -> list[str]:
     _apps_paths = [
         os.path.join(GEENII_USER_HOME, ".geenii", "apps"),

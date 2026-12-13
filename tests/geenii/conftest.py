@@ -28,6 +28,19 @@ def isolated_processes_dir(tmp_path, monkeypatch):
     return path
 
 
+@pytest.fixture(autouse=True)
+def isolated_flow_runs(tmp_path, monkeypatch):
+    """Keep flow runs (e.g. of the daemon's flow runner) and its trigger scan out of the real ~/.geenii."""
+    from geenii.flow import daemon as flow_daemon
+    from geenii.flow import store as flow_store
+
+    root = tmp_path / "flow-runs"
+    monkeypatch.setattr(flow_store, "default_store_root", lambda: root)
+    monkeypatch.setattr(flow_daemon, "default_store_root", lambda: root)
+    monkeypatch.setattr(flow_daemon, "user_flow_dir", lambda: str(tmp_path / "user-flows"))
+    return root
+
+
 @pytest.fixture
 def mcp_dirs(tmp_path, monkeypatch):
     """Point the root (user home) and project mcp.json at temp dirs, with empty caches. Returns both paths."""

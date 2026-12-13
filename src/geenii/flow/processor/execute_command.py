@@ -4,12 +4,16 @@ import shlex
 import subprocess
 import threading
 import time
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from typing import IO, Any
 
 import pydantic
 
+from geenii.flow.errors import FlowCancelled
 from geenii.flow.flow import FlowContext, FlowProcessor, StepEvent, register_processor
+
+# seconds between checks of the stop flag while waiting for output
+_POLL = 0.1
 
 
 class ExecuteCommandConfig(pydantic.BaseModel):
@@ -36,12 +40,15 @@ def run_process(
     stdin: str | None = None,
     timeout: float | None = None,
     check: bool = False,
+    should_stop: Callable[[], bool] | None = None,
 ) -> Generator[StepEvent, None, ExecuteCommandOutput]:
     """
     Run a process to completion. env is merged over the current environment.
 
     Yields a "stdout" or "stderr" event for each line of output while the
     process runs (without the line ending), and returns the collected output.
+    should_stop is polled while waiting (e.g. the step context's `stopping`):
+    once it returns True, the process is killed and FlowCancelled raised.
     """
     proc = subprocess.Popen(
         args,
@@ -82,18 +89,30 @@ def run_process(
     open_streams = 2
     try:
         while open_streams:
+            if should_stop is not None and should_stop():
+                raise FlowCancelled(f"Stopped; killed process {proc.pid}")
             remaining = deadline - time.monotonic() if deadline is not None else None
+            if remaining is not None and remaining <= 0:
+                raise subprocess.TimeoutExpired(args, timeout)
             try:
-                name, line = lines.get(timeout=max(remaining, 0) if remaining is not None else None)
+                name, line = lines.get(timeout=min(remaining, _POLL) if remaining is not None else _POLL)
             except queue.Empty:
-                raise subprocess.TimeoutExpired(args, timeout) from None
+                continue
             if line is None:
                 open_streams -= 1
                 continue
             collected[name].append(line)
             yield StepEvent(name, line.rstrip("\r\n"))
-        remaining = deadline - time.monotonic() if deadline is not None else None
-        rc = proc.wait(timeout=max(remaining, 0) if remaining is not None else None)
+        while True:
+            remaining = deadline - time.monotonic() if deadline is not None else None
+            try:
+                rc = proc.wait(timeout=min(max(remaining, 0), _POLL) if remaining is not None else _POLL)
+                break
+            except subprocess.TimeoutExpired:
+                if remaining is not None and remaining <= _POLL:
+                    raise subprocess.TimeoutExpired(args, timeout) from None
+                if should_stop is not None and should_stop():
+                    raise FlowCancelled(f"Stopped; killed process {proc.pid}") from None
     finally:
         if proc.poll() is None:
             proc.kill()
@@ -107,10 +126,13 @@ def run_process(
 
 @register_processor("execute_command")
 class ExecuteCommandProcessor(FlowProcessor):
-    """Runs a command in a subprocess"""
+    """Runs a command in a subprocess. The flow's env is merged under the step's `env`."""
 
     config_model = ExecuteCommandConfig
     output_model = ExecuteCommandOutput
+    title = "Run command"
+    category = "system"
+    icon = "terminal"
 
     def process(self, input_data: Any, ctx: FlowContext) -> Generator[Any, None, ExecuteCommandOutput]:
         c: ExecuteCommandConfig = self.config
@@ -124,9 +146,10 @@ class ExecuteCommandProcessor(FlowProcessor):
                 args,
                 shell=c.shell,
                 cwd=c.cwd,
-                env=c.env,
+                env={**ctx.env_values(), **(c.env or {})},
                 stdin=c.stdin,
                 timeout=c.timeout,
                 check=c.check,
+                should_stop=lambda: ctx.stopping,
             )
         )

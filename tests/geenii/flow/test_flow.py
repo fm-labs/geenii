@@ -13,10 +13,11 @@ from geenii.flow import (
     FlowProcessor,
     FlowSnapshot,
     FlowStepSpec,
+    FlowEvent,
     StepEvent,
     register_processor,
 )
-from geenii.flow.processor.read_http import ReadHttpProcessor
+from geenii.flow.processor.http_request import HttpRequestProcessor
 
 
 @register_processor("test_fail")
@@ -94,17 +95,35 @@ def test_duplicate_and_reserved_ids():
         Flow("t", [{"id": "input", "processor": "echo"}])
 
 
-def test_on_error_stop_skips_remaining():
+def test_on_error_stop_skips_descendants():
     result = Flow(
         "t",
         [
             {"id": "a", "processor": "test_fail"},
-            {"id": "b", "processor": "echo"},
+            {"id": "b", "processor": "echo", "depends_on": "a"},
+            {"id": "c", "processor": "echo", "depends_on": "b"},
+            {"id": "other", "processor": "echo", "config": {"message": "independent"}},
         ],
     ).run()
     assert result.status == "failed"
     assert result.get("a").error == "ValueError: boom"
-    assert result.get("b").status == "skipped"
+    assert result.get("b").status == "skipped" and result.get("b").cause == "'a' failed"
+    assert result.get("c").status == "skipped" and result.get("c").cause == "'b' skipped"
+    # independent branches still run
+    assert result.get("other").status == "success"
+
+
+def test_fail_fast_stops_the_flow():
+    result = Flow(
+        "t",
+        [
+            {"id": "a", "processor": "test_fail"},
+            {"id": "other", "processor": "echo"},
+        ],
+        fail_fast=True,
+    ).run()
+    assert result.status == "failed"
+    assert result.get("other").status == "skipped"
 
 
 def test_on_error_continue():
@@ -139,13 +158,20 @@ def test_unknown_type_and_module_path():
 
 
 def test_events():
-    events: list[StepEvent] = []
-    Flow("t", [{"id": "a", "processor": "echo", "config": {"message": "m"}}]).run(on_event=events.append)
+    events: list[FlowEvent] = []
+    result = Flow("t", [{"id": "a", "processor": "echo", "config": {"message": "m"}}]).run(on_event=events.append)
     assert [(e.type, e.step_id) for e in events] == [
-        ("step.start", "a"),
-        ("log", "a"),
-        ("step.end", "a"),
+        ("run.started", None),
+        ("step.started", "a"),
+        ("step.log", "a"),
+        ("step.finished", "a"),
+        ("run.finished", None),
     ]
+    assert [e.seq for e in events] == [1, 2, 3, 4, 5]
+    assert {e.run_id for e in events} == {result.context_id}
+    assert events[1].data["config"] == {"message": "m"} and events[1].attempt == 1
+    assert events[3].data["status"] == "success" and events[3].data["duration"] >= 0
+    assert events[-1].data["output"] == {"message": "m"}
 
 
 def test_execute_command():
@@ -193,11 +219,11 @@ def test_execute_command_streams_output_lines():
         "stderr": "err\n",
         "rc": 0,
     }
-    streamed = [(e.type, e.data) for e, _ in events if e.type in ("stdout", "stderr")]
-    assert sorted(streamed) == [("stderr", "err"), ("stdout", "one"), ("stdout", "two")]
+    streamed = [(e.type, e.data) for e, _ in events if e.type in ("step.stdout", "step.stderr")]
+    assert sorted(streamed) == [("step.stderr", "err"), ("step.stdout", "one"), ("step.stdout", "two")]
     # the first line arrives before the process exits
     first = next(t for e, t in events if e.data == "one")
-    end = next(t for e, t in events if e.type == "step.end")
+    end = next(t for e, t in events if e.type == "step.finished")
     assert end - first >= 0.15
 
 
@@ -246,7 +272,7 @@ def test_read_http(monkeypatch):
         assert request.url.params["q"] == "x"
         return httpx.Response(200, json={"ok": True})
 
-    monkeypatch.setattr(ReadHttpProcessor, "transport", httpx.MockTransport(handler))
+    monkeypatch.setattr(HttpRequestProcessor, "transport", httpx.MockTransport(handler))
     result = Flow(
         "t",
         [
@@ -331,11 +357,13 @@ def test_snapshots_during_and_after_run(tmp_path):
     )
     snapshots: list[FlowSnapshot] = []
     result = flow.run(input_data={"n": 1}, snapshot=snapshots.append)
-    assert [(s.status, [r.step_id for r in s.steps], s.pending) for s in snapshots] == [
-        ("running", [], ["a", "b"]),
-        ("running", ["a"], ["b"]),
-        ("running", ["a", "b"], []),
-        ("success", ["a", "b"], []),
+    assert [(s.status, [r.step_id for r in s.steps], s.running, s.pending) for s in snapshots] == [
+        ("running", [], [], ["a", "b"]),
+        ("running", [], ["a"], ["b"]),  # a step is shown as running before it starts
+        ("running", ["a"], [], ["b"]),
+        ("running", ["a"], ["b"], []),
+        ("running", ["a", "b"], [], []),
+        ("success", ["a", "b"], [], []),
     ]
     final = snapshots[-1]
     assert final.steps == result.steps
@@ -592,7 +620,8 @@ def test_sequential_by_default():
     flow = Flow("t", _branches(2), variables={"barrier": threading.Barrier(2, timeout=0.2)})
     result = flow.run()
     assert result.get("b0").status == "failed"
-    assert result.get("b1").status == "skipped"
+    assert result.get("b1").status == "failed"  # an independent branch still runs (and fails the same way)
+    assert result.get("join").status == "skipped"
 
 
 def test_max_workers_override_and_limit():
@@ -619,6 +648,7 @@ def test_parallel_stop_lets_running_steps_finish():
             {"id": "after_slow", "processor": "echo", "depends_on": "slow"},
         ],
         max_workers=2,
+        fail_fast=True,
     )
     result = flow.run()
     assert result.status == "failed"
@@ -762,7 +792,8 @@ def test_read_file_path_reference_and_errors(tmp_path):
         ],
     ).run(input_data=str(tmp_path))
     assert "more than max_size 10" in result.get("a").error
-    assert result.get("b").status == "skipped"
+    assert result.get("b").status == "failed"  # independent of 'a'
+    assert "No such file" in result.get("b").error
 
     result = Flow(
         "t",
