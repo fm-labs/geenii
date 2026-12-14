@@ -7,6 +7,7 @@ from collections import deque
 from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import pydantic
 
@@ -40,6 +41,7 @@ class BaseAgent(BotInterface, abc.ABC):
         self,
         name,
         model: str | None = None,
+        model_parameters: dict[str, Any] | None = None,
         system_prompt: str | None = None,
         developer_prompt: str | None = None,
         description: str | None = None,
@@ -61,6 +63,7 @@ class BaseAgent(BotInterface, abc.ABC):
         self.name = name
         self.description = description
         self.model = model or DEFAULT_COMPLETION_MODEL
+        self.model_parameters: dict[str, Any] = model_parameters or {}
         self.system_prompt = system_prompt or DEFAULT_AGENT_SYSTEM_PROMPT
         self.developer_prompt = developer_prompt or ""
         self.context_id = context_id or uuid.uuid7().hex

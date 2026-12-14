@@ -14,7 +14,7 @@ from geenii.chat_models import (
     ToolCallResultContent,
     UserInteractionContent,
 )
-from geenii.datamodels import ChatMessageEvent
+from geenii.datamodels import ChatMessageEvent, ChatStatusEvent
 from geenii.hitl import WebHumanInTheLoopController
 from geenii.provider.fake.provider import FakeProvider
 from geenii.server import chat_routes
@@ -421,6 +421,95 @@ def test_unanswered_approval_times_out_in_stream(client, store, provider, add_to
     assert add_tool == []
 
 
+def test_pending_interactions_can_be_answered_after_reconnect(client, store, provider, add_tool):
+    chat = _create(client)
+    assert client.get(f"/api/v1/chats/{chat}/interactions").json() == []  # no runner yet
+
+    runner, events = _start_tool_turn(store, provider, chat)
+    _next_message(events)  # the approval request
+    del events  # the client reloaded and lost the stream
+
+    pending = client.get(f"/api/v1/chats/{chat}/interactions").json()
+    assert [(p["interaction_id"], p["choices"]) for p in pending] == [("call-1", ["Allow", "Deny"])]
+
+    assert client.post(f"/api/v1/chats/{chat}/interactions/call-1", json={"choice": "Allow"}).status_code == 204
+    assert client.get(f"/api/v1/chats/{chat}/interactions").json() == []
+    assert _wait_until_idle(runner)
+    assert add_tool == [(2, 3)]
+
+
+def test_cancelled_turn_has_no_pending_interactions(client, store, provider, add_tool):
+    chat = _create(client)
+    runner, events = _start_tool_turn(store, provider, chat)
+    _next_message(events)
+
+    runner.cancel()
+    assert runner.pending_interactions() == []
+    assert client.post(f"/api/v1/chats/{chat}/interactions/call-1", json={"choice": "Allow"}).status_code == 404
+    list(events)
+    assert add_tool == []
+
+
+def test_stream_sends_keepalive_while_waiting(client, store, provider, add_tool):
+    chat = _create(client)
+    runner = store.runner(chat)
+    runner.keepalive_interval = 0.02
+    runner, events = _start_tool_turn(store, provider, chat)
+    _next_message(events)  # the approval request
+
+    # nothing happens until the answer: the current status is repeated
+    statuses = [next(events) for _ in range(3)]
+    assert all(isinstance(e, ChatStatusEvent) and e.status == "awaiting_input" for e in statuses)
+
+    runner.respond("call-1", "Allow")
+    assert isinstance(_next_message(events).content[0], ToolCallResultContent)
+    list(events)
+
+
+def test_cancel_while_idle_does_not_affect_next_turn(client, store, provider, add_tool):
+    chat = _create(client)
+    runner = store.runner(chat)
+    assert runner.cancel() is False
+    assert client.post(f"/api/v1/chats/{chat}/cancel").status_code == 204
+
+    runner, events = _start_tool_turn(store, provider, chat)
+    _next_message(events)
+    assert [p.interaction_id for p in runner.pending_interactions()] == ["call-1"]
+    assert runner.respond("call-1", "Allow")
+    assert isinstance(_next_message(events).content[0], ToolCallResultContent)
+    list(events)
+    assert add_tool == [(2, 3)]
+
+
+def test_delete_stops_running_turn_before_removing_files(client, store, provider, add_tool):
+    chat = _create(client)
+    runner, events = _start_tool_turn(store, provider, chat)
+    _next_message(events)  # waiting for an approval
+
+    assert client.delete(f"/api/v1/chats/{chat}").status_code == 204
+    assert runner._closed  # the turn ended; the runner holds its lock for good
+    assert not store.session_dir(chat).exists()
+    assert add_tool == []
+    list(events)
+    assert not store.session_dir(chat).exists()  # nothing written after the delete
+    with pytest.raises(AgentBusyError):
+        runner.start("hi")  # a stale reference cannot start a turn
+    assert client.get(f"/api/v1/chats/{chat}").status_code == 404
+
+
+def test_delete_returns_409_if_turn_does_not_stop(client, store):
+    store.stop_timeout = 0.05
+    chat = _create(client)
+    runner = store.runner(chat)
+    runner._turn.acquire()  # a turn that ignores the cancel (e.g. stuck in a model call)
+    try:
+        assert client.delete(f"/api/v1/chats/{chat}").status_code == 409
+        assert store.session_dir(chat).exists()
+    finally:
+        runner._turn.release()
+    assert client.delete(f"/api/v1/chats/{chat}").status_code == 204
+
+
 # -- HITL controller -----------------------------------------------------------
 
 
@@ -447,10 +536,43 @@ def test_web_hitl_controller_cancel_and_timeout():
     assert hitl.request_tool_execution("t", {}, "c2") is False
     assert hitl.request_tool_execution("t", {}, "c3") is False  # cancelled until reset
 
+    hitl.expect("c5")
+    assert not hitl.is_pending("c5")
+    assert not hitl.respond("c5", "Allow")  # a cancelled run takes no answers
+
     hitl.reset()
     hitl.expect("c4")
     hitl.respond("c4", "Allow")
     assert hitl.request_tool_execution("t", {}, "c4") is True
+
+
+def test_web_hitl_controller_cancel_drops_unanswered_requests():
+    hitl = WebHumanInTheLoopController(approval_timeout=5)
+    hitl.expect("c1")  # announced, never waited for
+    hitl.expect("c2")
+    hitl.respond("c2", "Allow")  # answered, never consumed
+
+    hitl.cancel()
+    assert (hitl._expected, hitl._answers, hitl._events) == (set(), {}, {})
+    assert hitl.request_tool_execution("t", {}, "c2") is False
+
+
+def test_web_hitl_controller_rejects_reused_call_id():
+    hitl = WebHumanInTheLoopController(approval_timeout=0.05)
+    hitl.expect("c1")
+    hitl.respond("c1", "Allow")
+    assert hitl.request_tool_execution("t", {}, "c1") is True
+
+    # the same call_id again in this turn: never answerable, rejected at once
+    hitl.expect("c1")
+    assert not hitl.is_pending("c1")
+    assert not hitl.respond("c1", "Allow")  # e.g. a late double-click meant for the first request
+    assert hitl.request_tool_execution("t", {}, "c1") is False
+
+    hitl.reset()  # a new turn may use it again
+    hitl.expect("c1")
+    assert hitl.respond("c1", "Allow")
+    assert hitl.request_tool_execution("t", {}, "c1") is True
 
 
 def test_runner_start_is_exclusive(store):

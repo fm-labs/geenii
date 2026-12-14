@@ -15,7 +15,7 @@ from geenii.g import init_agent, init_agent_for_project
 from geenii.hitl import WebHumanInTheLoopController
 from geenii.memory import FileChatMemory
 from geenii.projects import get_agent_project
-from geenii.server.web_runner import WebAgentRunner
+from geenii.server.web_runner import AgentBusyError, WebAgentRunner
 
 logger = logging.getLogger(__name__)
 
@@ -53,11 +53,14 @@ class ChatSessionStore:
         agent_registry: AgentRegistry,
         max_runners: int = 32,
         approval_timeout: float = 300,
+        stop_timeout: float = 10,
     ):
         self.base_dir = Path(base_dir)
         self.agent_registry = agent_registry
         self.max_runners = max_runners
         self.approval_timeout = approval_timeout
+        # how long delete() waits for a cancelled turn to end (e.g. a model call in progress)
+        self.stop_timeout = stop_timeout
         self._lock = threading.RLock()
         self._runners: OrderedDict[str, WebAgentRunner] = OrderedDict()
 
@@ -118,11 +121,21 @@ class ChatSessionStore:
             return info
 
     def delete(self, context_id: str) -> None:
+        """Delete a session. A running turn is cancelled first, and the files are only removed once it ended
+        (it may still write its memory); raises AgentBusyError if it does not end within stop_timeout."""
+        self.get(context_id)  # raises if missing
         with self._lock:
-            self.get(context_id)  # raises if missing
+            runner = self._runners.get(context_id)
+        # wait outside the store lock: other sessions stay usable meanwhile
+        if runner and not runner.close(self.stop_timeout):
+            raise AgentBusyError(f"Conversation {context_id} is still stopping; try again.")
+        with self._lock:
+            self.get(context_id)  # raises if deleted meanwhile
             runner = self._runners.pop(context_id, None)
-            if runner:
-                runner.cancel()
+            # a runner created while we waited (closed ones return at once)
+            if runner and not runner.close(0):
+                self._runners[context_id] = runner
+                raise AgentBusyError(f"Conversation {context_id} is still stopping; try again.")
             shutil.rmtree(self.session_dir(context_id))
 
     def history(self, context_id: str) -> list[ModelMessage]:

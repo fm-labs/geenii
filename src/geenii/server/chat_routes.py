@@ -6,7 +6,7 @@ import pydantic
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 
-from geenii.chat_models import ContentPart, TextContent
+from geenii.chat_models import ContentPart, TextContent, UserInteractionContent
 from geenii.config import GEENII_CHAT_SESSIONS_DIR
 from geenii.datamodels import ChatMessage, ChatStreamEvent, Problem
 from geenii.server.chat_sessions import (
@@ -22,7 +22,8 @@ logger = logging.getLogger(__name__)
 #
 # Flow: POST /chats -> session id; POST /chats/{id}/messages streams the agent's turn as NDJSON ChatStreamEvents.
 # Tool approval requests arrive as messages with an `interaction` part; answer them with
-# POST /chats/{id}/interactions/{interaction_id} while the stream is open.
+# POST /chats/{id}/interactions/{interaction_id} while the turn is running. A client that lost the stream
+# (reload, disconnect) gets the unanswered requests from GET /chats/{id}/interactions.
 #
 # Handlers are plain `def`: agents block (provider HTTP, tools), so they run in FastAPI's threadpool.
 
@@ -117,9 +118,14 @@ def get_chat(context_id: str, store: ChatSessionStore = Depends(dep_chat_session
 
 @router.delete("/{context_id}", status_code=204)
 def delete_chat(context_id: str, store: ChatSessionStore = Depends(dep_chat_sessions)):
-    """Delete a chat session and its memory. A running turn is cancelled."""
+    """Delete a chat session and its memory. A running turn is cancelled (409 if it does not stop in time)."""
     _get(store, context_id)
-    store.delete(context_id)
+    try:
+        store.delete(context_id)
+    except AgentBusyError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except ChatSessionNotFound:
+        raise HTTPException(status_code=404, detail=f"Chat {context_id} not found.")
     return Response(status_code=204)
 
 
@@ -176,6 +182,17 @@ def post_chat_message(
 
     store.touch(context_id, prompt=request.prompt_text())
     return StreamingResponse(_ndjson(events), media_type=NDJSON_MEDIA_TYPE)
+
+
+@router.get("/{context_id}/interactions")
+def list_pending_interactions(
+    context_id: str,
+    store: ChatSessionStore = Depends(dep_chat_sessions),
+) -> list[UserInteractionContent]:
+    """The unanswered approval requests of the running turn (empty if no turn is waiting)."""
+    _get(store, context_id)
+    runner = store.get_runner(context_id)
+    return runner.pending_interactions() if runner else []
 
 
 @router.post("/{context_id}/interactions/{interaction_id}", status_code=204)

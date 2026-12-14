@@ -1,11 +1,14 @@
 import abc
 import json
+import logging
 import threading
 import time
 from pathlib import Path
 from typing import ClassVar
 
 import httpx
+
+logger = logging.getLogger(__name__)
 
 
 class HumanInTheLoopController(abc.ABC):
@@ -139,6 +142,8 @@ class WebHumanInTheLoopController(HumanInTheLoopController):
     - `respond(call_id, choice)` unblocks it; "Allow" approves, any other choice rejects.
     - Unanswered requests are rejected after approval_timeout seconds, and all of them when `cancel()` is called.
     An answer may arrive before the agent starts waiting; it is kept until then.
+    Each call_id is used once per turn: a repeated call_id is rejected, so a late answer meant for the
+    earlier request can never approve a later one.
     """
 
     interactive = True
@@ -151,6 +156,8 @@ class WebHumanInTheLoopController(HumanInTheLoopController):
         self._events: dict[str, threading.Event] = {}
         self._answers: dict[str, str] = {}
         self._expected: set[str] = set()
+        # call_ids whose request was already made in this turn
+        self._used: set[str] = set()
         self._cancelled = False
 
     def reset(self) -> None:
@@ -160,6 +167,7 @@ class WebHumanInTheLoopController(HumanInTheLoopController):
             self._events.clear()
             self._answers.clear()
             self._expected.clear()
+            self._used.clear()
             self._cancelled = False
         for event in events:
             event.set()
@@ -167,17 +175,23 @@ class WebHumanInTheLoopController(HumanInTheLoopController):
     def expect(self, call_id: str) -> None:
         """Register a request that was sent to the client, so it can be answered (even before the agent waits)."""
         with self._lock:
+            if call_id in self._used:
+                return  # a repeated call_id is rejected, never answerable
             self._expected.add(call_id)
             self._events.setdefault(call_id, threading.Event())
 
     def is_pending(self, call_id: str) -> bool:
         with self._lock:
-            return call_id in self._expected and call_id not in self._answers
+            return self._is_pending(call_id)
+
+    def _is_pending(self, call_id: str) -> bool:
+        # a cancelled run answers nothing: its requests are all rejected
+        return not self._cancelled and call_id in self._expected and call_id not in self._answers
 
     def respond(self, call_id: str, choice: str) -> bool:
-        """Answer a request. Returns False if no such request is pending."""
+        """Answer a request. Returns False if no such request is pending (or the run was cancelled)."""
         with self._lock:
-            if call_id not in self._expected or call_id in self._answers:
+            if not self._is_pending(call_id):
                 return False
             self._answers[call_id] = choice
             event = self._events[call_id]
@@ -189,6 +203,10 @@ class WebHumanInTheLoopController(HumanInTheLoopController):
         with self._lock:
             self._cancelled = True
             events = list(self._events.values())
+            # nothing of this run is answerable any more; a request still waiting drops its own entry when it wakes
+            self._events.clear()
+            self._answers.clear()
+            self._expected.clear()
         for event in events:
             event.set()
 
@@ -196,6 +214,10 @@ class WebHumanInTheLoopController(HumanInTheLoopController):
         with self._lock:
             if self._cancelled:
                 return False
+            if call_id in self._used:
+                logger.warning(f"Tool call ID '{call_id}' ({tool_name}) was already used in this turn; rejecting it.")
+                return False
+            self._used.add(call_id)
             self._expected.add(call_id)
             event = self._events.setdefault(call_id, threading.Event())
 

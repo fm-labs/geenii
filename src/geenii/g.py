@@ -267,6 +267,7 @@ def init_agent(
             name=agent_spec.name,
             description=agent_spec.description,
             model=model or agent_spec.model,
+            model_parameters=agent_spec.model_parameters,
             system_prompt=agent_spec.full_instructions,
             allowed_tools=set(agent_spec.tools),
             mcp_servers=agent_spec.mcp_servers,

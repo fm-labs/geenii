@@ -261,6 +261,7 @@ class LLMTask(BaseAgentTask):
             prompt=prompt,
             temperature=0.0,
             model=self.agent.model,
+            model_parameters=self.agent.model_parameters,
             system=full_system_prompt,
             messages=input_messages,
             tools=allowed_tools,

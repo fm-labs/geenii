@@ -99,11 +99,15 @@ def _model_kwargs(request: CompletionRequest) -> dict:
             "model_parameters",
         }
     )
-    kwargs["model_parameters"] = kwargs.get("model_parameters", {})
+    # max_tokens, temperature and top_p may also be given in model_parameters:
+    # forward them as top-level params, where an explicit top-level value wins
+    model_parameters = dict(kwargs.get("model_parameters") or {})
     for k in ["max_tokens", "temperature", "top_p"]:
-        if k in kwargs:
-            kwargs[k] = kwargs["model_parameters"][k]
-            del kwargs[k]
+        if k in model_parameters:
+            value = model_parameters.pop(k)
+            if kwargs.get(k) is None:
+                kwargs[k] = value
+    kwargs["model_parameters"] = model_parameters
     return {k: v for k, v in kwargs.items() if v is not None and v != {}}
 
 

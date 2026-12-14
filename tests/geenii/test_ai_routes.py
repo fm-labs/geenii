@@ -120,6 +120,31 @@ def test_completion_forwards_model_parameters(client, monkeypatch):
     ]  # unset (None) params dropped
 
 
+def test_completion_takes_generation_params_from_model_parameters(client, monkeypatch):
+    calls = []
+
+    def fake_generate_completion(**kwargs):
+        calls.append(kwargs)
+        return _completion_response()
+
+    monkeypatch.setattr(ai_routes.ai, "generate_completion", fake_generate_completion)
+
+    response = client.post(
+        "/api/v1/ai/completion",
+        json={
+            "model": "fake:test",
+            "prompt": "hi",
+            "temperature": 0.2,  # wins over model_parameters
+            "model_parameters": {"temperature": 0.9, "max_tokens": 32, "seed": 7},
+        },
+    )
+
+    assert response.status_code == 200
+    assert calls[-1]["temperature"] == 0.2
+    assert calls[-1]["max_tokens"] == 32
+    assert calls[-1]["model_parameters"] == {"seed": 7}
+
+
 def test_provider_error_returns_502_problem(client, monkeypatch):
     monkeypatch.setattr(
         ai_routes.ai,
