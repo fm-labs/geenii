@@ -82,6 +82,17 @@ class MailboxStore(Protocol):
         """File ids attached to unread or processing messages of any agent."""
         ...
 
+    def inboxes(self) -> dict[str, dict[str, int]]:
+        """Number of messages per state, per agent with mail (channels not included)."""
+        ...
+
+    def page(self, recipient: str, states: tuple[str, ...], before: int | None = None,
+             limit: int = 50) -> list[tuple[int, dict, str, str | None]]:
+        """(cursor, message, state, owner) of RECIPIENT's messages (an agent's inbox, or a channel with
+        state posted) in the given states, newest first: the latest LIMIT, or with BEFORE the LIMIT before
+        that cursor. For browsing; claiming and reading go through the other methods."""
+        ...
+
     # -- channels
 
     def post(self, message: dict) -> int:
@@ -305,6 +316,36 @@ class SqliteMailboxStore:
                 (UNREAD, PROCESSING),
             ).fetchall()
         return {file_id for (file_id,) in rows if file_id}
+
+    def inboxes(self) -> dict[str, dict[str, int]]:
+        if not self.path.exists():
+            return {}
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT recipient, state, COUNT(*) FROM messages WHERE state != ? "
+                "GROUP BY recipient, state ORDER BY recipient",
+                (POSTED,),
+            ).fetchall()
+        counts: dict[str, dict[str, int]] = {}
+        for recipient, state, count in rows:
+            counts.setdefault(recipient, {})[state] = count
+        return counts
+
+    def page(self, recipient: str, states: tuple[str, ...], before: int | None = None,
+             limit: int = 50) -> list[tuple[int, dict, str, str | None]]:
+        if not states or not self.path.exists():
+            return []
+        where, args = [f"recipient = ? AND state IN ({', '.join('?' * len(states))})"], [recipient, *states]
+        if before is not None:
+            where.append("seq < ?")
+            args.append(int(before))
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT seq, {_COLUMNS}, state, owner FROM messages WHERE {' AND '.join(where)} "
+                "ORDER BY seq DESC LIMIT ?",
+                (*args, max(1, int(limit))),
+            ).fetchall()
+        return [(row[0], _message(*row[1:4]), row[4], row[5]) for row in rows]
 
     # -- channels
 

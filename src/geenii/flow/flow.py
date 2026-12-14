@@ -89,6 +89,14 @@ logger = logging.getLogger(__name__)
 
 # names that `${...}` references use for something other than a step
 RESERVED_IDS = {"input", "vars", "env", "secrets", "services", "foreach"}
+# reference roots that a step of the same name overrides (added later; existing flows may use them as step ids)
+SOFT_REFERENCE_ROOTS = {"now"}
+
+
+def now_values() -> dict[str, Any]:
+    """${now.ts} (epoch seconds), ${now.iso}, ${now.date}; ${now} alone is the ISO time (UTC)"""
+    current = datetime.now(UTC)
+    return {"ts": int(current.timestamp()), "iso": current.isoformat(timespec="seconds"), "date": current.date().isoformat()}
 # cause of a step skipped because its `when:` condition is false (it counts as finished)
 WHEN_FALSE = "when: false"
 YAML_SUFFIXES = (".yaml", ".yml")
@@ -546,6 +554,8 @@ class FlowContext:
                 value = self.services.values(name)
         elif head in self.results:
             value = self.results[head]
+        elif head == "now":
+            value = now_values() if path else now_values()["iso"]
         else:
             raise FlowError(f"Unknown reference '${{{ref}}}'")
         for part in path:
@@ -1070,6 +1080,8 @@ class Flow:
                 elif head == "foreach" and step.foreach is None:
                     problem = "only available in a step with foreach"
                 elif head in RESERVED_IDS or head in ancestors[step.id]:
+                    problem = None
+                elif head in SOFT_REFERENCE_ROOTS and head not in ancestors:
                     problem = None
                 elif head == step.id:
                     problem = "references itself"

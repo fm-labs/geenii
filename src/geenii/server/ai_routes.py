@@ -99,6 +99,11 @@ def _model_kwargs(request: CompletionRequest) -> dict:
             "model_parameters",
         }
     )
+    kwargs["model_parameters"] = kwargs.get("model_parameters", {})
+    for k in ["max_tokens", "temperature", "top_p"]:
+        if k in kwargs:
+            kwargs[k] = kwargs["model_parameters"][k]
+            del kwargs[k]
     return {k: v for k, v in kwargs.items() if v is not None and v != {}}
 
 
